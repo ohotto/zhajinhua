@@ -1191,7 +1191,7 @@ html, body {
 .dock-timeout-control select option { background: #0e241d; color: #fff; }
 .dock-timeout-control select:disabled { opacity: 0.72; cursor: default; }
 
-.popover-panel { position: absolute; left: 16px; right: 16px; bottom: 74px; background: rgba(12, 31, 25, 0.98); border: 1px solid var(--gold-dim); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); z-index: 30; animation: popIn 0.16s ease-out; }
+.popover-panel { position: absolute; left: 0; right: 0; margin-inline: auto; width: max-content; max-width: calc(100% - 32px); bottom: 74px; background: rgba(12, 31, 25, 0.98); border: 1px solid var(--gold-dim); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); z-index: 30; animation: popIn 0.16s ease-out; }
 .popover-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 14px; color: var(--gold); }
 .popover-body { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -1518,7 +1518,7 @@ html, body {
 
   #dock-playing { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
   #dock-playing .btn { padding: 9px 4px; font-size: 12.5px; flex-direction: column; gap: 2px; line-height: 1.15; }
-  .popover-panel { left: 8px; right: 8px; bottom: 64px; }
+  .popover-panel { left: 8px; right: 8px; margin-inline: 0; width: auto; max-width: none; bottom: 64px; }
 
   .pk-stage { padding: 16px 12px; }
   .pk-arena { grid-template-columns: 1fr; gap: 8px; }
