@@ -1,0 +1,10 @@
+services:
+  zhajinhua:
+    build: .
+    image: zhajinhua:latest
+    container_name: zhajinhua
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - PORT=8765

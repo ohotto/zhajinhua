@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1f18" />
+  <title>多人炸金花 · 联机对战</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- 斜向循环滚动底纹层 -->
+  <div class="bg-scroll-pattern" aria-hidden="true"></div>
+
+  <div id="app">
+    <!-- Toast 提示容器 -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- 全局特效层（筹码飞行、弃牌滑出、冲击波、PK光束、礼花） -->
+    <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+
+    <!-- 全屏边缘特效层（加注金闪 / 全压红金脉冲） -->
+    <div id="screen-vignette" class="screen-vignette" aria-hidden="true"></div>
+
+    <!-- ==================== 大厅视图 ==================== -->
+    <section id="lobby-view" class="view lobby-view">
+      <button id="btn-lobby-audio" class="lobby-audio-btn" type="button" title="音乐与音效" aria-label="音乐与音效">
+        <svg class="ui-svg-icon audio-btn-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 18V5l12-2v13"/>
+          <circle cx="6" cy="18" r="3"/>
+          <circle cx="18" cy="16" r="3"/>
+        </svg>
+        <span id="lobby-audio-label">音乐 · 音效</span>
+      </button>
+      <div class="lobby-card">
+        <header class="lobby-header">
+          <div class="brand-suits" aria-hidden="true">
+            <span class="suit-black">♠</span>
+            <span class="suit-red">♥</span>
+            <span class="suit-black">♣</span>
+            <span class="suit-red">♦</span>
+          </div>
+          <h1>多人炸金花</h1>
+          <p class="subtitle">创建或加入房间，与好友实时开局</p>
+        </header>
+
+        <div class="form-group">
+          <label for="nickname-input">你的昵称</label>
+          <input id="nickname-input" type="text" maxlength="12" placeholder="输入昵称（如：发哥、阿星）" autocomplete="nickname" />
+        </div>
+
+        <div class="lobby-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="create" role="tab" aria-selected="true">创建房间</button>
+          <button type="button" class="tab-btn" data-tab="join" role="tab" aria-selected="false">加入房间</button>
+        </div>
+
+        <!-- 创建房间面板（默认折叠高级设置，直接开房） -->
+        <div id="panel-create" class="tab-panel active">
+          <button id="btn-toggle-advanced" class="advanced-toggle-btn" type="button" aria-expanded="false">
+            <span class="adv-toggle-left">⚙️ 房间设置<span id="adv-summary" class="adv-summary">底注10 · 30秒倒计时</span></span>
+            <span id="adv-chevron" class="adv-chevron">展开 ▾</span>
+          </button>
+
+          <div id="lobby-advanced-settings" class="advanced-settings hidden">
+            <div class="config-grid">
+              <div class="form-group">
+                <label for="cfg-ante">底注</label>
+                <select id="cfg-ante">
+                  <option value="10" selected>10 筹码</option>
+                  <option value="20">20 筹码</option>
+                  <option value="50">50 筹码</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="cfg-max-bet">闷注封顶</label>
+                <select id="cfg-max-bet">
+                  <option value="100">100</option>
+                  <option value="200" selected>200</option>
+                  <option value="500">500</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="cfg-chips">初始筹码</label>
+                <select id="cfg-chips">
+                  <option value="500">500</option>
+                  <option value="1000" selected>1000</option>
+                  <option value="2000">2000</option>
+                  <option value="5000">5000</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="cfg-rounds">最大回合</label>
+                <select id="cfg-rounds">
+                  <option value="10">10 轮</option>
+                  <option value="15" selected>15 轮</option>
+                  <option value="20">20 轮</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-turn-timeout">行动倒计时</label>
+              <select id="cfg-turn-timeout">
+                <option value="0">不限时</option>
+                <option value="15">15 秒</option>
+                <option value="20">20 秒</option>
+                <option value="30" selected>30 秒</option>
+                <option value="45">45 秒</option>
+                <option value="60">60 秒</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-ai-speed">AI 思考速度</label>
+              <select id="cfg-ai-speed">
+                <option value="slow">慢速</option>
+                <option value="normal" selected>正常</option>
+                <option value="fast">快速</option>
+              </select>
+            </div>
+
+            <label class="switch-row">
+              <input id="cfg-235" type="checkbox" checked />
+              <span>异花 2-3-5 吃豹子</span>
+            </label>
+          </div>
+
+          <button id="btn-create-room" class="btn btn-primary btn-lg" type="button">
+            创建房间
+          </button>
+        </div>
+
+        <!-- 加入房间面板 -->
+        <div id="panel-join" class="tab-panel">
+          <div class="form-group">
+            <label for="room-code-input">房间号</label>
+            <input id="room-code-input" class="code-input" type="text" maxlength="6" placeholder="输入 6 位房间号" autocapitalize="characters" autocomplete="off" />
+          </div>
+          <button id="btn-join-room" class="btn btn-primary btn-lg" type="button">
+            加入房间
+          </button>
+        </div>
+
+        <footer class="lobby-footer">
+          <button id="btn-lobby-rules" class="btn-link" type="button">牌型与规则</button>
+          <span id="conn-badge" class="conn-badge">连接中...</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ==================== 牌桌视图 ==================== -->
+    <section id="table-view" class="view table-view hidden">
+      <!-- 顶部栏 -->
+      <header class="top-bar">
+        <div class="top-left">
+          <button id="btn-copy-code" class="room-pill" type="button" title="点击复制房间号">
+            <span class="pill-label">房间号</span>
+            <strong id="display-room-code">------</strong>
+            <span class="pill-icon">复制</span>
+          </button>
+          <button id="btn-copy-link" class="icon-btn text-btn desktop-only icon-label-btn" type="button" title="复制邀请链接">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+            <span>分享链接</span>
+          </button>
+          <label class="ai-speed-control desktop-only" title="AI 思考速度">
+            <span class="speed-label">AI速度</span>
+            <select id="in-game-ai-speed" aria-label="AI 思考速度">
+              <option value="slow">慢</option>
+              <option value="normal" selected>中</option>
+              <option value="fast">快</option>
+            </select>
+          </label>
+        </div>
+        <div class="top-right">
+          <button id="btn-toggle-log" class="icon-btn mobile-only" type="button" title="牌局动态">
+            动态
+          </button>
+          <button id="btn-ledger" class="icon-btn desktop-only icon-label-btn" type="button" title="战绩与账单">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 2v6h6"/>
+              <path d="M8 13h8"/>
+              <path d="M8 17h5"/>
+            </svg>
+            <span>账单</span>
+          </button>
+          <button id="btn-sound" class="icon-btn desktop-only icon-label-btn audio-trigger-btn" type="button" title="音乐与音效" aria-label="音乐与音效" aria-expanded="false">
+            <svg class="ui-svg-icon audio-btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <span id="btn-sound-label">音效</span>
+          </button>
+          <button id="btn-rules" class="icon-btn desktop-only icon-label-btn" type="button" title="牌型与规则">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            </svg>
+            <span>规则</span>
+          </button>
+          <button id="btn-leave" class="icon-btn btn-danger-ghost desktop-only icon-label-btn" type="button" title="退出房间">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+            <span>退出</span>
+          </button>
+          <div class="mobile-more-wrap mobile-only">
+            <button id="btn-mobile-more" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              ⋯ 更多
+            </button>
+            <div id="mobile-more-menu" class="mobile-more-menu hidden">
+              <button id="m-btn-copy-link" class="more-item" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                  </svg>
+                  <span>分享邀请链接</span>
+                </span>
+              </button>
+              <button id="m-btn-ledger" class="more-item" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <path d="M14 2v6h6"/>
+                    <path d="M8 13h8"/>
+                    <path d="M8 17h5"/>
+                  </svg>
+                  <span>战绩与账单</span>
+                </span>
+              </button>
+              <label class="more-item more-select-row">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                  </svg>
+                  <span>AI 速度</span>
+                </span>
+                <select id="m-ai-speed" aria-label="移动端 AI 速度">
+                  <option value="slow">慢</option>
+                  <option value="normal" selected>中</option>
+                  <option value="fast">快</option>
+                </select>
+              </label>
+              <button id="m-btn-sound" class="more-item" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                  </svg>
+                  <span id="m-btn-sound-label">音乐与音效</span>
+                </span>
+              </button>
+              <button id="m-btn-rules" class="more-item" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                  </svg>
+                  <span>牌型与规则</span>
+                </span>
+              </button>
+              <button id="m-btn-leave" class="more-item danger" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                    <polyline points="16 17 21 12 16 7"/>
+                    <line x1="21" y1="12" x2="9" y2="12"/>
+                  </svg>
+                  <span>退出房间</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 主体：牌桌 + 右侧栏(PC) -->
+      <div class="table-layout">
+        <main class="arena-wrap">
+          <div id="felt-table" class="felt-table">
+            <div class="felt-inner-ring"></div>
+
+            <!-- 其他玩家座位（按顺时针顺序动态渲染） -->
+            <div id="opponents-layer" class="opponents-layer"></div>
+
+            <!-- 牌桌中央：真实筹码堆叠池 + 正中动作铭牌舞台 -->
+            <div class="table-chips-stage">
+              <div id="table-chips-arena" class="table-chips-arena" aria-label="牌桌筹码池"></div>
+              <div id="action-callout-layer" class="action-callout-layer" aria-hidden="true"></div>
+              <button id="result-banner" class="result-banner hidden" type="button"></button>
+            </div>
+
+            <!-- 总信息靠下放置（贴近牌桌下沿） -->
+            <div class="table-bottom-hud">
+              <div id="pot-display" class="pot-display">
+                <span class="pot-label">底池</span>
+                <strong id="pot-amount" class="pot-value">0</strong>
+              </div>
+              <div class="stake-meta">
+                <span>第 <strong id="round-display">0/15</strong> 轮</span>
+                <span class="dot">·</span>
+                <span>闷 <strong id="stake-blind">10</strong></span>
+                <span class="dot">·</span>
+                <span>看 <strong id="stake-seen">20</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 自己座位区（与对手卡片一致的三行结构 + 上方气泡） -->
+          <div id="my-seat-area" class="my-seat-area" data-player-seat="me">
+            <div id="my-bubble-slot" class="seat-bubble-slot">
+              <div id="my-chat-slot" class="seat-chat-slot"></div>
+              <div class="seat-status-bubbles">
+                <span id="my-ready-badge" class="ready-badge hidden"></span>
+                <span id="my-next-badge" class="next-badge hidden">🔜 下一位</span>
+                <div id="my-round-bubble" class="round-action-bubble hidden"></div>
+              </div>
+            </div>
+            <div id="your-turn-pill" class="your-turn-pill hidden">⚡ 轮到你行动！</div>
+
+            <!-- 第一行：身份信息 -->
+            <div id="my-info-row" class="my-info-row clickable-history" title="点击查看自己的本局行动历史">
+              <div class="my-identity">
+                <span id="my-order-badge" class="order-badge hidden">#1</span>
+                <span id="my-dealer-badge" class="badge badge-dealer hidden">庄</span>
+                <span id="my-host-badge" class="badge badge-host hidden">房主</span>
+                <strong id="my-name">-</strong>
+              </div>
+            </div>
+
+            <!-- 第二行：牌面与看牌状态 -->
+            <div class="my-cards-row">
+              <div class="cards-stage my-cards-stage">
+                <div id="my-cards" class="cards-hand my-hand"></div>
+                <span id="my-card-state" class="card-state-overlay hidden"></span>
+              </div>
+              <div id="my-hand-badge" class="hand-type-badge hidden"></div>
+            </div>
+
+            <!-- 第三行：总筹码 · 比牌胜绩 · 已下 -->
+            <div class="my-chips-footer">
+              <div class="my-chips-box">
+                <span class="chip-icon">●</span>
+                <strong id="my-chips">0</strong>
+              </div>
+              <div class="my-pk-center">
+                <button id="my-pk-win-badge" class="pk-win-badge hidden" type="button" title="点击查看比牌胜绩">⚔️×1</button>
+              </div>
+              <span id="my-bet-total" class="my-bet-total"></span>
+            </div>
+          </div>
+
+          <!-- 底部操作栏 -->
+          <div id="action-dock" class="action-dock">
+            <div id="dock-lobby" class="dock-group">
+              <button id="btn-start-hand" class="btn btn-gold hidden" type="button">开始游戏</button>
+              <button id="btn-ready" class="btn btn-primary hidden" type="button">准备</button>
+              <button id="btn-add-bot" class="btn btn-secondary hidden" type="button">+ 添加机器人</button>
+              <button id="btn-grant-chips" class="btn btn-warning hidden" type="button">💰 全体发筹码</button>
+              <button id="btn-borrow-chips" class="btn btn-info hidden" type="button">🤝 向玩家借款</button>
+              <button id="btn-show-last-reveal" class="btn btn-secondary hidden" type="button">查看亮牌结算</button>
+              <span id="waiting-hint" class="waiting-hint">等待房主开始游戏...</span>
+            </div>
+
+            <div id="dock-playing" class="dock-group hidden">
+              <button id="btn-look" class="btn btn-info" type="button">看牌</button>
+              <button id="btn-fold" class="btn btn-danger" type="button">弃牌</button>
+              <button id="btn-call" class="btn btn-primary" type="button">跟注</button>
+              <button id="btn-raise" class="btn btn-gold" type="button">加注</button>
+              <button id="btn-pk" class="btn btn-pk" type="button">比牌</button>
+            </div>
+          </div>
+
+          <!-- 加注/比牌浮层选择器 -->
+          <div id="popover-panel" class="popover-panel hidden">
+            <div class="popover-header">
+              <strong id="popover-title">选择操作</strong>
+              <button id="popover-close" class="icon-btn" type="button">✕</button>
+            </div>
+            <div id="popover-body" class="popover-body"></div>
+          </div>
+        </main>
+
+        <!-- 对局记录与快捷聊天面板（PC常驻右侧，移动端抽屉） -->
+        <aside id="side-panel" class="side-panel">
+          <div class="side-header">
+            <strong>牌局动态</strong>
+            <button id="btn-close-side" class="icon-btn mobile-only" type="button">✕</button>
+          </div>
+          <div id="log-list" class="log-list"></div>
+          <div class="quick-chat">
+            <button type="button" class="quick-pill" data-chat="🔥 闷到底，谁怕谁！">🔥 闷到底</button>
+            <button type="button" class="quick-pill" data-chat="😎 这把稳了！">😎 这把稳了</button>
+            <button type="button" class="quick-pill" data-chat="⚔️ 敢不敢来比牌？">⚔️ 来比牌</button>
+            <button type="button" class="quick-pill" data-chat="😂 你是不是在偷鸡？">😂 偷鸡？</button>
+            <button type="button" class="quick-pill" data-chat="⏰ 快点出手呀！">⏰ 快点吧</button>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" maxlength="60" placeholder="发送聊天消息..." autocomplete="off" />
+            <button type="submit" class="btn btn-secondary btn-sm">发送</button>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== ⚔️ 生死比牌对决弹窗 (逐张亮牌) ==================== -->
+    <div id="pk-modal" class="modal pk-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pk-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="pk-stage">
+        <div class="pk-stage-header">
+          <h2 id="pk-modal-title">比牌对决</h2>
+        </div>
+
+        <div class="pk-arena">
+          <div id="pk-left-box" class="pk-fighter">
+            <div class="pk-fighter-role">发起比牌</div>
+            <div id="pk-left-name" class="pk-fighter-name">-</div>
+            <div id="pk-left-cards" class="cards-hand pk-cards"></div>
+            <div id="pk-left-hand" class="pk-hand-tag">开牌中...</div>
+            <div id="pk-left-stamp" class="pk-stamp hidden"></div>
+          </div>
+
+          <div class="pk-vs-core">
+            <div class="pk-vs-badge">VS</div>
+            <div id="pk-tie-note" class="pk-tie-note hidden">同牌型 · 先比者负</div>
+          </div>
+
+          <div id="pk-right-box" class="pk-fighter">
+            <div class="pk-fighter-role">接受挑战</div>
+            <div id="pk-right-name" class="pk-fighter-name">-</div>
+            <div id="pk-right-cards" class="cards-hand pk-cards"></div>
+            <div id="pk-right-hand" class="pk-hand-tag">开牌中...</div>
+            <div id="pk-right-stamp" class="pk-stamp hidden"></div>
+          </div>
+        </div>
+
+        <div class="pk-stage-footer">
+          <span id="pk-result-line" class="pk-result-line">正在逐张亮牌...</span>
+          <button id="btn-close-pk" class="btn btn-gold btn-sm" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 🏆 局末全员亮牌结算弹窗 ==================== -->
+    <div id="showdown-modal" class="modal showdown-modal hidden" role="dialog" aria-modal="true" aria-labelledby="showdown-title">
+      <div class="modal-backdrop"></div>
+      <div class="showdown-card">
+        <div class="showdown-header">
+          <div class="trophy-icon">🏆</div>
+          <h2 id="showdown-title">本局结算 · 全员亮牌</h2>
+          <p id="showdown-subtitle" class="showdown-sub"></p>
+        </div>
+
+        <div id="showdown-list" class="showdown-list"></div>
+
+        <div class="showdown-footer">
+          <button id="btn-showdown-next" class="btn btn-gold hidden" type="button">开始下一局</button>
+          <button id="btn-close-showdown" class="btn btn-secondary" type="button">返回牌桌</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 玩家行动历史 / 比牌胜绩弹窗 ==================== -->
+    <div id="info-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content info-modal-card">
+        <div class="modal-header">
+          <h2 id="info-modal-title">行动历史</h2>
+          <button id="btn-close-info" class="icon-btn" type="button">✕</button>
+        </div>
+        <div id="info-modal-body" class="info-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- ==================== 退出房间确认弹窗 ==================== -->
+    <div id="leave-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="leave-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content confirm-modal-card">
+        <div class="modal-header">
+          <h2 id="leave-modal-title">确认退出房间</h2>
+          <button id="btn-cancel-leave-x" class="icon-btn" type="button">✕</button>
+        </div>
+        <p id="leave-modal-msg" class="confirm-msg">确定要退出当前房间吗？</p>
+        <div class="confirm-actions">
+          <button id="btn-cancel-leave" class="btn btn-secondary" type="button">继续留在房间</button>
+          <button id="btn-confirm-leave" class="btn btn-danger" type="button">确认退出</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 全局战绩与账单弹窗 ==================== -->
+    <div id="ledger-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ledger-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content ledger-modal-card">
+        <div class="modal-header">
+          <h2 id="ledger-modal-title" class="icon-heading">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 2v6h6"/>
+              <path d="M8 13h8"/>
+              <path d="M8 17h5"/>
+            </svg>
+            <span>战绩与账单</span>
+          </h2>
+          <button id="btn-close-ledger" class="icon-btn" type="button">✕</button>
+        </div>
+        <div id="ledger-summary" class="ledger-summary"></div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>玩家</th>
+                <th>当前筹码</th>
+                <th>总投入</th>
+                <th>借入/借出</th>
+                <th>净盈亏</th>
+                <th>胜/局</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-table-body"></tbody>
+          </table>
+        </div>
+        <div id="ledger-ious-section" class="ledger-section hidden">
+          <h3>🤝 玩家欠款</h3>
+          <div id="ledger-ious-list" class="ledger-ious-list"></div>
+        </div>
+        <div id="ledger-events-section" class="ledger-section hidden">
+          <h3>🧾 筹码与借贷记录</h3>
+          <div id="ledger-events-list" class="ledger-events-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 💰 房主全体发筹码弹窗 ==================== -->
+    <div id="grant-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="grant-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content confirm-modal-card">
+        <div class="modal-header">
+          <h2 id="grant-modal-title">💰 给全体玩家发筹码</h2>
+          <button id="btn-close-grant" class="icon-btn" type="button">✕</button>
+        </div>
+        <p class="confirm-msg">全体玩家将同时获得等额筹码，并计入账单。</p>
+        <div class="preset-chip-row">
+          <button type="button" class="preset-chip-btn grant-preset-btn" data-amount="200">+200</button>
+          <button type="button" class="preset-chip-btn grant-preset-btn" data-amount="500">+500</button>
+          <button type="button" class="preset-chip-btn grant-preset-btn" data-amount="1000">+1000</button>
+          <button type="button" class="preset-chip-btn grant-preset-btn" data-amount="2000">+2000</button>
+        </div>
+        <div class="form-group">
+          <label for="grant-amount-input">每人发放金额</label>
+          <input id="grant-amount-input" type="number" min="10" max="50000" step="10" value="500" />
+        </div>
+        <div class="confirm-actions">
+          <button id="btn-cancel-grant" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-grant" class="btn btn-gold" type="button">确认全员发放</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 🤝 向真人玩家借款弹窗 ==================== -->
+    <div id="loan-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="loan-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content confirm-modal-card">
+        <div class="modal-header">
+          <h2 id="loan-modal-title">🤝 向玩家借款</h2>
+          <button id="btn-close-loan" class="icon-btn" type="button">✕</button>
+        </div>
+        <p class="confirm-msg">选择一位玩家发起借款，对方同意后转账并记入账单。</p>
+        <div class="form-group">
+          <label>选择出借人</label>
+          <div id="loan-lenders-list" class="loan-lenders-list"></div>
+        </div>
+        <div class="preset-chip-row">
+          <button type="button" class="preset-chip-btn loan-preset-btn" data-amount="100">100</button>
+          <button type="button" class="preset-chip-btn loan-preset-btn" data-amount="200">200</button>
+          <button type="button" class="preset-chip-btn loan-preset-btn" data-amount="500">500</button>
+          <button type="button" class="preset-chip-btn loan-preset-btn" data-amount="1000">1000</button>
+        </div>
+        <div class="form-group">
+          <label for="loan-amount-input">借款数额</label>
+          <input id="loan-amount-input" type="number" min="10" max="50000" step="10" value="200" />
+        </div>
+        <div class="confirm-actions">
+          <button id="btn-cancel-loan" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-loan" class="btn btn-info" type="button">发送借款请求</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 💸 收到借款请求确认弹窗 ==================== -->
+    <div id="loan-incoming-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="loan-incoming-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content confirm-modal-card">
+        <div class="modal-header">
+          <h2 id="loan-incoming-title">💸 收到借款请求</h2>
+        </div>
+        <p id="loan-incoming-msg" class="confirm-msg"></p>
+        <div class="confirm-actions">
+          <button id="btn-reject-loan" class="btn btn-danger" type="button">拒绝</button>
+          <button id="btn-accept-loan" class="btn btn-gold" type="button">同意借出</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 音乐与音效设置弹窗 ==================== -->
+    <div id="audio-modal" class="modal audio-modal hidden" role="dialog" aria-modal="true" aria-labelledby="audio-modal-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content audio-modal-card">
+        <div class="modal-header">
+          <h2 id="audio-modal-title" class="icon-heading">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+            <span>音乐与音效</span>
+          </h2>
+          <button id="btn-close-audio" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+
+        <div class="audio-section">
+          <div class="audio-section-head">
+            <div class="audio-section-title">
+              <span>背景音乐</span>
+            </div>
+            <button id="btn-bgm-toggle" class="audio-toggle-btn is-on" type="button">开启</button>
+          </div>
+
+          <div class="audio-select-row">
+            <label for="bgm-track-select">曲目</label>
+            <select id="bgm-track-select" aria-label="选择背景音乐">
+              <option value="shuffle" selected>随机播放</option>
+              <option value="0">Dealer's Choice</option>
+              <option value="1">Midnight Menu</option>
+              <option value="2">The Dealer's Shuffle</option>
+            </select>
+          </div>
+
+          <label class="audio-slider-row" for="bgm-volume-slider">
+            <span>音量</span>
+            <input id="bgm-volume-slider" class="audio-slider" type="range" min="0" max="100" step="1" value="55" />
+            <strong id="bgm-volume-val" class="audio-val">55%</strong>
+          </label>
+        </div>
+
+        <div class="audio-section">
+          <div class="audio-section-head">
+            <div class="audio-section-title">
+              <span>游戏音效</span>
+            </div>
+            <button id="btn-sfx-toggle" class="audio-toggle-btn is-on" type="button">开启</button>
+          </div>
+
+          <label class="audio-slider-row" for="sfx-volume-slider">
+            <span>音量</span>
+            <input id="sfx-volume-slider" class="audio-slider" type="range" min="0" max="100" step="1" value="100" />
+            <strong id="sfx-volume-val" class="audio-val">100%</strong>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 规则说明弹窗 ==================== -->
+    <div id="rules-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 id="rules-title">炸金花牌型与规则</h2>
+          <button id="btn-close-rules" class="icon-btn" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <h3>行动顺序与先手规则</h3>
+          <ul class="rules-list">
+            <li><strong>定庄规则</strong>：首局随机选定一位庄家（带「庄」标记）；第 2 局起由<strong>上一局的赢家坐庄</strong>（若赢家离场则顺时针轮庄）。</li>
+            <li><strong>谁先行动</strong>：每局由<strong>庄家的顺时针下家（标记「1·先手」）</strong>率先行动，按 <strong>1 → 2 → 3…</strong> 顺时针依次出手；桌面上也会高亮提示「🔜 下一位」行动者。</li>
+          </ul>
+          <h3>牌型大小（由大到小）</h3>
+          <ol class="rules-ranks">
+            <li><strong>豹子</strong>：三张点数相同（AAA 最大，222 最小）</li>
+            <li><strong>顺金</strong>：同花色的顺子（AKQ 最大，A23 最小）</li>
+            <li><strong>金花</strong>：三张同花色非顺子（按最大单牌依次比）</li>
+            <li><strong>顺子</strong>：不同花色的顺子（AKQ 最大，A23 最小）</li>
+            <li><strong>对子</strong>：两张相同点数加一张单牌</li>
+            <li><strong>单张</strong>：三张不构成以上牌型，依次比最大牌</li>
+          </ol>
+          <h3>核心玩法</h3>
+          <ul class="rules-list">
+            <li><strong>闷牌与看牌</strong>：发牌后默认闷牌，看牌后下注翻倍。</li>
+            <li><strong>比牌规则</strong>：第 2 轮起可向在局玩家发起比牌，同牌型时<strong>先比者输</strong>。</li>
+            <li><strong>战绩与记录</strong>：点击玩家头像查看行动记录，点击 <strong>⚔️</strong> 徽章查看比牌胜绩。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

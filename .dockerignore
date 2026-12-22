@@ -1,0 +1,10 @@
+.git
+.gitignore
+__MACOSX
+*.pyc
+__pycache__/
+*.zip
+docker-compose.yml
+Dockerfile
+.dockerignore
+README.md
