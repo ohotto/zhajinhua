@@ -3255,7 +3255,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-gold btn-sm";
-      btn.textContent = hasSeen ? `${o.cost} · 闷注 ${o.stake}` : `${o.cost}`;
+      btn.textContent = hasSeen ? `${o.cost}` : `闷${o.cost}`;
       btn.addEventListener("click", () => {
         sendWS({ type: "raise", stake: o.stake });
         closePopover();
