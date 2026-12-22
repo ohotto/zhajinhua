@@ -2805,6 +2805,46 @@
     renderRoomVisuals(room, isNewHand, false);
   }
 
+  // 对手座位卡自适应：PC 端需要两行时自动缩小座位卡与己方座位，避免出现三行挤压筹码区
+  function layoutOpponentSeats() {
+    const layer = els.opponentsLayer;
+    if (!layer) return;
+    const arena = layer.closest(".arena-wrap");
+    if (!arena) return;
+    const seats = layer.querySelectorAll(".seat-card");
+    const n = seats.length;
+
+    if (window.innerWidth <= 860) {
+      arena.classList.remove("seats-two-rows");
+      arena.style.removeProperty("--pc-seat-w");
+      return;
+    }
+
+    // 先恢复默认尺寸再测量
+    arena.classList.remove("seats-two-rows");
+    arena.style.removeProperty("--pc-seat-w");
+    if (n < 2) return;
+
+    const gapX = parseFloat(getComputedStyle(layer).columnGap) || 10;
+    const layerWidth = layer.clientWidth;
+    const fullSeatW = parseFloat(getComputedStyle(seats[0]).width) || 192;
+    if (n * fullSeatW + (n - 1) * gapX <= layerWidth) return; // 一行能放下，不需要压缩
+
+    // 差得不多时优先小幅缩小座位卡，尽量维持单行；缩得过小才换两行
+    const oneRowW = Math.floor((layerWidth - (n - 1) * gapX) / n);
+    const minOneRowW = Math.max(150, fullSeatW * 0.8);
+    if (oneRowW >= minOneRowW) {
+      arena.style.setProperty("--pc-seat-w", `${oneRowW}px`);
+      return;
+    }
+
+    // 需要两行：按每行最多 ceil(n/2) 个反推座位卡宽度，确保不出现第三行
+    const cols = Math.ceil(n / 2);
+    const fittedW = Math.max(140, Math.min(fullSeatW, Math.floor((layerWidth - (cols - 1) * gapX) / cols)));
+    arena.style.setProperty("--pc-seat-w", `${fittedW}px`);
+    arena.classList.add("seats-two-rows");
+  }
+
   function renderRoomVisuals(room, isNewHand, isHeldForPk) {
     if (isNewHand) {
       state.lastHandNumber = room.hand_number;
@@ -2963,6 +3003,7 @@
 
       els.opponentsLayer.appendChild(card);
     });
+    layoutOpponentSeats();
 
     // 渲染自己区域（与对手一致的三行结构 + 上方常驻本回合气泡）
     if (me) {
@@ -3685,6 +3726,10 @@
     if (e.key === "Escape" && els.audioModal && !els.audioModal.classList.contains("hidden")) {
       closeAudioModal();
     }
+  });
+
+  window.addEventListener("resize", () => {
+    if (state.room) layoutOpponentSeats();
   });
 
   // 轻量化 UI 点击反馈（只针对常见切换按钮，不打扰牌局核心音效）
