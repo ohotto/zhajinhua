@@ -14,3 +14,6 @@ Thumbs.db
 # 打包产物
 *.zip
 *.tar.gz
+
+# 原始美术素材（仅提交裁切优化后的 static/assets/）
+imgs/

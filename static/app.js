@@ -377,16 +377,31 @@
       }, holdMs);
     }
 
-    unlockAndAutoStart() {
-      if (this.userUnlocked) {
+    unlockAndAutoStart(isInitialLoad = false) {
+      if (!this.bgmEnabled || this.userPaused) return Promise.resolve(false);
+      if (this.userUnlocked && !this.bgmEl.paused) {
         if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
-        return;
+        return Promise.resolve(true);
       }
-      this.userUnlocked = true;
+      if (!isInitialLoad) {
+        this.userUnlocked = true;
+      }
       this._ensureGraph();
-      if (this.bgmEnabled && !this.userPaused) {
-        this.startBgm(1.1);
+      const target = this._computeBgmTargetGain();
+      if (this.bgmRoutedViaWebAudio && this.bgmGain && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(0.0001, now);
       }
+      return this.bgmEl.play().then(() => {
+        this.userUnlocked = true;
+        this._fadeBgmTo(target, isInitialLoad ? 0.9 : 1.1);
+        this._notify();
+        return true;
+      }).catch(() => {
+        this._notify();
+        return false;
+      });
     }
 
     startBgm(fadeSec = 0.85) {
@@ -1875,20 +1890,24 @@
     const spreadR = Math.min(w - 56, cx + Math.min(180, w * 0.22));
 
     const presets = {
-      3: { kicker: "GOOD HAND", title: `✨ ${handName || "顺子"}！`, dur: 2300 },
-      4: { kicker: "FLUSH", title: `💐 ${handName || "金花"}！`, dur: 2650 },
-      5: { kicker: "STRAIGHT FLUSH", title: `🌟 ${handName || "顺金"}降临！`, dur: 3000 },
-      6: { kicker: "JACKPOT · THREE OF A KIND", title: `👑 惊天${handName || "豹子"}！`, dur: 3400 },
+      3: { kicker: "GOOD HAND", title: `✨ ${handName || "顺子"}！`, dur: 2300, img: null },
+      4: { kicker: "FLUSH", title: `💐 ${handName || "金花"}！`, dur: 2650, img: "/assets/banners/jinhua.png" },
+      5: { kicker: "STRAIGHT FLUSH", title: `🌟 ${handName || "顺金"}降临！`, dur: 3000, img: "/assets/banners/shunjin.png" },
+      6: { kicker: "JACKPOT · THREE OF A KIND", title: `👑 惊天${handName || "豹子"}！`, dur: 3400, img: "/assets/banners/baozi.png" },
+      235: { kicker: "UPSET", title: "🔥 235 杀豹子！", dur: 3300, img: "/assets/banners/kill235.png" },
     };
-    const cfg = presets[tier];
+    const isKill235 = Number(level) === 235;
+    const cfg = isKill235 ? presets[235] : presets[tier];
 
     els.fxLayer.querySelectorAll(".big-hand-banner").forEach((n) => n.remove());
     const banner = document.createElement("div");
-    banner.className = `big-hand-banner tier-${tier}`;
+    banner.className = `big-hand-banner tier-${isKill235 ? 6 : tier}${cfg.img ? " has-banner-img" : ""}`;
     banner.style.left = `${cx}px`;
     banner.style.top = `${bannerY}px`;
     banner.style.setProperty("--banner-dur", `${cfg.dur}ms`);
-    banner.innerHTML = `<span class="bh-kicker">${cfg.kicker}</span><span class="bh-title">${escapeHtml(cfg.title)}</span>`;
+    banner.innerHTML = cfg.img
+      ? `<img class="big-hand-banner-img" src="${cfg.img}" alt="${escapeHtml(handName || cfg.title)}" draggable="false" />`
+      : `<span class="bh-kicker">${cfg.kicker}</span><span class="bh-title">${escapeHtml(cfg.title)}</span>`;
     els.fxLayer.appendChild(banner);
     setTimeout(() => banner.remove(), cfg.dur + 80);
 
@@ -2159,15 +2178,20 @@
       return div;
     }
     const isRed = card.suit === "hearts" || card.suit === "diamonds";
+    const color = isRed ? "red" : "black";
+    const rankSrc = `/assets/ranks/${color}_${encodeURIComponent(card.label)}.png`;
+    const suitSrc = `/assets/suits/${color}_${card.suit}.png`;
     div.className = "playing-card" + (isRed ? " red" : "") + (animMode === "flip" ? " anim-flip" : (animMode === "deal" ? " anim-deal" : ""));
     if (animMode === "flip") div.style.setProperty("--flip-delay", `${idx * 110}ms`);
     if (animMode === "deal") div.style.setProperty("--deal-delay", `${idx * 75}ms`);
     div.innerHTML = `
       <div class="card-corner">
-        <span>${card.label}</span>
-        <span>${card.symbol}</span>
+        <img class="card-rank-img" src="${rankSrc}" alt="${escapeHtml(card.label)}" draggable="false" />
+        <img class="card-suit-img" src="${suitSrc}" alt="${escapeHtml(card.symbol)}" draggable="false" />
       </div>
-      <div class="card-center-suit">${card.symbol}</div>
+      <div class="card-center-suit">
+        <img class="card-center-suit-img" src="${suitSrc}" alt="" aria-hidden="true" draggable="false" />
+      </div>
     `;
     return div;
   }
@@ -2628,6 +2652,10 @@
 
     els.showdownList.innerHTML = "";
     const hands = res.showdown_hands || [];
+    const hasKill235 = hands.some((row) => row.is_winner && typeof row.comment_tag === "string" && row.comment_tag.includes("235"));
+    if (hasKill235) {
+      setTimeout(() => triggerBigHandCelebration(235, "235杀豹子"), 260);
+    }
     hands.forEach((row) => {
       const item = document.createElement("div");
       item.className = "showdown-row" + (row.is_winner ? " is-winner" : "");
@@ -3733,21 +3761,35 @@
     switchTab("join");
   }
 
-  // 首次用户交互时自动解锁 WebAudio 并淡入启动 BGM（符合浏览器自动播放策略）
+  // 大厅加载时立即尝试自动播放 BGM；若被浏览器策略拦截，则在首次有效交互时自动解锁并淡入
+  const removeGestureUnlock = () => {
+    document.removeEventListener("pointerdown", firstGestureUnlock, true);
+    document.removeEventListener("touchend", firstGestureUnlock, true);
+    document.removeEventListener("click", firstGestureUnlock, true);
+    document.removeEventListener("keydown", firstGestureUnlock, true);
+  };
   const firstGestureUnlock = (e) => {
     const tgt = e.target;
     if (tgt && typeof tgt.closest === "function" && tgt.closest("#btn-bgm-toggle")) {
       sfx.userUnlocked = true;
-      document.removeEventListener("pointerdown", firstGestureUnlock, true);
-      document.removeEventListener("keydown", firstGestureUnlock, true);
+      removeGestureUnlock();
       return;
     }
-    sfx.unlockAndAutoStart();
-    document.removeEventListener("pointerdown", firstGestureUnlock, true);
-    document.removeEventListener("keydown", firstGestureUnlock, true);
+    if (!sfx.bgmEnabled || sfx.userPaused) {
+      removeGestureUnlock();
+      return;
+    }
+    sfx.unlockAndAutoStart(false).then((started) => {
+      if (started) removeGestureUnlock();
+    });
   };
   document.addEventListener("pointerdown", firstGestureUnlock, true);
+  document.addEventListener("touchend", firstGestureUnlock, true);
+  document.addEventListener("click", firstGestureUnlock, true);
   document.addEventListener("keydown", firstGestureUnlock, true);
+  sfx.unlockAndAutoStart(true).then((started) => {
+    if (started) removeGestureUnlock();
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && els.audioModal && !els.audioModal.classList.contains("hidden")) {

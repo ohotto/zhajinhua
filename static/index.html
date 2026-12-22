@@ -4,6 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1f18" />
+  <meta name="description" content="实时多人联机炸金花，创建或加入房间，与好友随时开局。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="摸鱼炸金花 · 联机对战" />
+  <meta property="og:description" content="创建或加入房间，与好友实时开局！" />
+  <meta property="og:image" content="/assets/og-cover.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="/assets/og-cover.jpg" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/favicon.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png" />
   <title>摸鱼炸金花 · 联机对战</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -36,13 +45,9 @@
       </button>
       <div class="lobby-card">
         <header class="lobby-header">
-          <div class="brand-suits" aria-hidden="true">
-            <span class="suit-black">♠</span>
-            <span class="suit-red">♥</span>
-            <span class="suit-black">♣</span>
-            <span class="suit-red">♦</span>
-          </div>
-          <h1>摸鱼炸金花</h1>
+          <h1 class="lobby-logo-heading">
+            <img class="lobby-logo-img" src="/assets/logo.webp" alt="摸鱼炸金花" draggable="false" />
+          </h1>
           <p class="subtitle">创建或加入房间，与好友实时开局</p>
         </header>
 
@@ -319,6 +324,7 @@
         <main class="arena-wrap">
           <div id="felt-table" class="felt-table">
             <div class="felt-inner-ring"></div>
+            <div class="felt-watermark" aria-hidden="true"></div>
 
             <!-- 其他玩家座位（按顺时针顺序动态渲染） -->
             <div id="opponents-layer" class="opponents-layer"></div>
@@ -464,7 +470,7 @@
           </div>
 
           <div class="pk-vs-core">
-            <div class="pk-vs-badge">VS</div>
+            <div class="pk-vs-badge"><img class="pk-vs-img" src="/assets/vs-badge.png" alt="VS" draggable="false" /></div>
             <div id="pk-tie-note" class="pk-tie-note hidden">同牌型 · 先比者负</div>
           </div>
 
@@ -489,7 +495,7 @@
       <div class="modal-backdrop"></div>
       <div class="showdown-card">
         <div class="showdown-header">
-          <div class="trophy-icon">🏆</div>
+          <div class="trophy-icon"><img class="showdown-trophy-img" src="/assets/trophy.png" alt="🏆" draggable="false" /></div>
           <h2 id="showdown-title">本局结算 · 全员亮牌</h2>
           <p id="showdown-subtitle" class="showdown-sub"></p>
         </div>

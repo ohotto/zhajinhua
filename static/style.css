@@ -45,21 +45,35 @@ html, body {
   overflow: hidden;
 }
 
-/* ==================== 超大斜向循环滚动底纹 ==================== */
+/* ==================== 超大斜向循环滚动底纹（四花色像素素材 + 绿毡遮罩） ==================== */
 .bg-scroll-pattern {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.14;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320' viewBox='0 0 320 320'%3E%3Cg fill='%23f4c954' font-family='serif' font-size='88' text-anchor='middle'%3E%3Ctext x='72' y='104' transform='rotate(-25 72 104)'%3E%E2%99%A0%3C/text%3E%3Ctext x='232' y='104' fill='%23ff7585' transform='rotate(-25 232 104)'%3E%E2%99%A5%3C/text%3E%3Ctext x='152' y='248' transform='rotate(-25 152 248)'%3E%E2%99%A3%3C/text%3E%3Ctext x='308' y='264' fill='%23ff7585' transform='rotate(-25 308 264)'%3E%E2%99%A6%3C/text%3E%3Ctext x='-12' y='264' fill='%23ff7585' transform='rotate(-25 -12 264)'%3E%E2%99%A6%3C/text%3E%3C/g%3E%3C/svg%3E");
-  background-size: 320px 320px;
-  animation: bgScrollDiagonal 28s linear infinite;
+  overflow: hidden;
+}
+.bg-scroll-pattern::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.30;
+  background-image: url("/assets/bg_suits_tile.png");
+  background-size: 384px 384px;
+  background-repeat: repeat;
+  filter: saturate(0.88) brightness(0.96);
+  animation: bgScrollDiagonal 32s linear infinite;
+}
+.bg-scroll-pattern::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 20%, rgba(22, 72, 53, 0.28) 0%, rgba(9, 28, 21, 0.54) 78%);
 }
 
 @keyframes bgScrollDiagonal {
   from { background-position: 0 0; }
-  to { background-position: 320px 320px; }
+  to { background-position: 384px 384px; }
 }
 
 #app {
@@ -457,7 +471,21 @@ html, body {
 /* ==================== 大厅视图 ==================== */
 .lobby-view { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
 .lobby-card { width: min(100%, 440px); background: linear-gradient(180deg, rgba(20, 51, 41, 0.95), rgba(10, 27, 22, 0.97)); border: 1px solid var(--border); border-radius: 20px; padding: 26px 24px 20px; box-shadow: var(--shadow); }
-.lobby-header { text-align: center; margin-bottom: 18px; }
+.lobby-header { text-align: center; margin-bottom: 16px; }
+.lobby-logo-heading { margin: 0 auto 4px; line-height: 0; }
+.lobby-logo-img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 92px;
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.48));
+}
+@media (max-width: 860px) {
+  .lobby-logo-img { max-height: 76px; }
+}
 .brand-suits { font-size: 24px; letter-spacing: 8px; margin-bottom: 6px; }
 .suit-red { color: #ff5b69; }
 .suit-black { color: #e9f2ee; }
@@ -572,7 +600,9 @@ html, body {
   min-height: 0;
   position: relative;
   border-radius: 120px;
-  background: radial-gradient(ellipse at center, rgba(23, 97, 67, 0.92) 0%, rgba(11, 51, 36, 0.94) 100%);
+  background:
+    radial-gradient(ellipse at center, rgba(23, 97, 67, 0.72) 0%, rgba(11, 51, 36, 0.88) 100%),
+    url("/assets/felt-weave.jpg") center / 360px 360px repeat;
   border: 8px solid #3a2617;
   box-shadow: inset 0 0 44px rgba(0, 0, 0, 0.55), 0 10px 30px rgba(0, 0, 0, 0.5);
   display: flex;
@@ -583,7 +613,19 @@ html, body {
   overflow: visible;
 }
 
-.felt-inner-ring { position: absolute; inset: 14px; border: 1.5px solid rgba(244, 201, 84, 0.25); border-radius: 104px; pointer-events: none; }
+.felt-inner-ring { position: absolute; inset: 14px; border: 1.5px solid rgba(244, 201, 84, 0.25); border-radius: 104px; pointer-events: none; z-index: 0; }
+.felt-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(56%, 300px);
+  aspect-ratio: 1;
+  background: url("/assets/felt-watermark.png") center / contain no-repeat;
+  opacity: 0.13;
+  pointer-events: none;
+  z-index: 0;
+}
 
 /* 对手座位层（上方预留气泡空间，行距避免上方气泡遮挡上一行） */
 .opponents-layer { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: clamp(28px, 1.7vw, 36px) clamp(10px, 0.7vw, 16px); padding-top: clamp(22px, 1.4vw, 30px); z-index: 3; }
@@ -928,21 +970,31 @@ html, body {
   justify-content: center;
   align-items: center;
 }
-.playing-card.back::after { content: "♠"; color: rgba(244, 201, 84, 0.78); font-size: 20px; }
+.playing-card.back::after {
+  content: "";
+  width: 58%;
+  height: 58%;
+  background: url("/assets/card_back_spade.png") center / contain no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.45));
+}
 .playing-card.anim-deal { animation: dealSlide 0.36s cubic-bezier(0.2, 0.85, 0.3, 1) backwards; animation-delay: var(--deal-delay, 0ms); }
 .playing-card.anim-flip { animation: cardFlip3D 0.44s cubic-bezier(0.22, 0.85, 0.32, 1) backwards; animation-delay: var(--flip-delay, 0ms); }
 
 @keyframes dealSlide { from { opacity: 0; transform: translateY(-48px) scale(0.55) rotate(-14deg); } to { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); } }
 @keyframes cardFlip3D { 0% { transform: rotateY(90deg) scale(0.92); opacity: 0.35; } 65% { transform: rotateY(-10deg) scale(1.06); opacity: 1; } 100% { transform: rotateY(0deg) scale(1); opacity: 1; } }
 
-.card-corner { display: flex; flex-direction: column; align-items: flex-start; line-height: 1; font-size: clamp(14px, 0.82vw, 18.5px); }
-.card-center-suit { position: absolute; inset: auto 5px 4px auto; display: flex; align-items: center; justify-content: center; font-size: clamp(20px, 1.1vw, 26px); line-height: 1; opacity: 0.92; pointer-events: none; }
+.card-corner { display: flex; flex-direction: column; align-items: flex-start; line-height: 1; font-size: clamp(14px, 0.82vw, 18.5px); gap: 0.1em; }
+.card-rank-img { height: 1.08em; width: auto; max-width: 1.55em; display: block; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
+.card-suit-img { width: 0.86em; height: 0.86em; display: block; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
+.card-center-suit { position: absolute; inset: auto 5px 4px auto; display: flex; align-items: center; justify-content: center; font-size: clamp(20px, 1.1vw, 26px); line-height: 1; opacity: 0.96; pointer-events: none; }
+.card-center-suit-img { width: 1.08em; height: 1.08em; display: block; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
 
 .cards-hand.mini { gap: clamp(3px, 0.22vw, 5px); flex-shrink: 0; }
 .cards-hand.mini .playing-card { width: clamp(32px, 2vw, 42px); height: clamp(46px, 2.9vw, 60px); border-radius: clamp(5px, 0.35vw, 7px); padding: clamp(2px, 0.15vw, 3px) clamp(3px, 0.2vw, 4px); }
 .cards-hand.mini .card-corner { font-size: clamp(9.5px, 0.59vw, 12.5px); }
 .cards-hand.mini .card-center-suit { font-size: clamp(12px, 0.74vw, 15.5px); right: clamp(3px, 0.2vw, 4px); bottom: clamp(2px, 0.13vw, 3px); }
-.cards-hand.mini .playing-card.back::after { font-size: clamp(11px, 0.68vw, 14.5px); }
+.cards-hand.mini .playing-card.back::after { width: 62%; height: 62%; }
 
 /* ==================== 自己区域（行动状态内置于顶部右侧，不遮挡牌桌边缘） ==================== */
 .my-seat-area {
@@ -1272,7 +1324,8 @@ html, body {
 .pk-stamp.lose { background: var(--danger); color: #fff; }
 @keyframes stampSlam { from { opacity: 0; transform: scale(2.3) rotate(22deg); } to { opacity: 1; transform: scale(1) rotate(10deg); } }
 .pk-vs-core { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.pk-vs-badge { width: 52px; height: 52px; border-radius: 50%; background: linear-gradient(135deg, #ff5e7e, #a832ff); color: #fff; font-size: 20px; font-weight: 900; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(255, 94, 126, 0.65); animation: vsPulse 0.9s infinite alternate; }
+.pk-vs-badge { width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; background: transparent; border-radius: 0; box-shadow: none; animation: vsPulse 0.9s infinite alternate; }
+.pk-vs-img { width: 100%; height: 100%; object-fit: contain; display: block; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6)); pointer-events: none; }
 @keyframes vsPulse { from { transform: scale(1); } to { transform: scale(1.1); } }
 .pk-tie-note { font-size: 11px; color: #ffd599; background: rgba(255, 165, 0, 0.18); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .pk-stage-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1281,7 +1334,8 @@ html, body {
 /* ==================== 🏆 局末全员亮牌结算弹窗 ==================== */
 .showdown-card { position: relative; width: min(100%, 560px); max-height: 86dvh; display: flex; flex-direction: column; background: linear-gradient(180deg, #13372a 0%, #0a1f18 100%); border: 2px solid var(--gold); border-radius: 22px; padding: 20px 20px 16px; box-shadow: 0 0 42px rgba(244, 201, 84, 0.3), var(--shadow); animation: pkStageIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1); }
 .showdown-header { text-align: center; margin-bottom: 14px; }
-.trophy-icon { font-size: 36px; line-height: 1; margin-bottom: 4px; }
+.trophy-icon { line-height: 1; margin-bottom: 4px; display: flex; justify-content: center; }
+.showdown-trophy-img { width: 58px; height: 76px; object-fit: contain; display: block; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5)); pointer-events: none; }
 .showdown-header h2 { margin: 0; font-size: 21px; color: var(--gold); }
 .showdown-sub { margin: 6px 0 0; font-size: 13px; color: #cde2d8; }
 .showdown-list {
@@ -1589,7 +1643,9 @@ html, body {
 
   .pk-stage { padding: 16px 12px; }
   .pk-arena { grid-template-columns: 1fr; gap: 8px; }
-  .pk-vs-badge { width: 42px; height: 42px; font-size: 16px; }
+  .pk-vs-badge { width: 64px; height: 64px; }
+  .felt-watermark { width: min(62%, 220px); }
+  .showdown-trophy-img { width: 46px; height: 60px; }
   .pk-cards .playing-card { width: 46px; height: 64px; }
   .pk-cards .card-corner { font-size: 11px; }
   .pk-cards .card-center-suit { font-size: 17px; right: 4px; bottom: 3px; }
@@ -1936,6 +1992,32 @@ html, body {
   font-size: 26px;
   font-weight: 900;
   letter-spacing: 1.5px;
+}
+
+.big-hand-banner.has-banner-img {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: visible !important;
+}
+.big-hand-banner.has-banner-img::after {
+  display: none;
+}
+.big-hand-banner-img {
+  display: block;
+  width: min(72vw, 310px);
+  max-height: 146px;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.68)) drop-shadow(0 0 12px rgba(244, 201, 84, 0.28));
+  pointer-events: none;
+}
+@media (max-width: 860px) {
+  .big-hand-banner-img {
+    width: min(76vw, 240px);
+    max-height: 118px;
+  }
 }
 
 /* Tier 3: 顺子 */
