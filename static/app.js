@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // ==================== 音频引擎（均衡器 + 3首 BGM + 拟真分层 SFX） ====================
+  // ==================== 音频引擎（均衡器 + 6首 BGM + 拟真分层 SFX） ====================
   const BGM_TRACKS = [
     {
       id: "dealer",
@@ -23,6 +23,27 @@
       url: "/bgm/The_Dealer_s_Shuffle.mp3",
       tailTrimSec: 2.7,
       gainTrim: 1.023, // -12.3 LUFS -> aligned to -12.1 LUFS
+    },
+    {
+      id: "velvet",
+      title: "Ace of Velvet",
+      url: "/bgm/Ace_of_Velvet.mp3",
+      tailTrimSec: 2.7,
+      gainTrim: 1.072, // -12.7 LUFS -> aligned to -12.1 LUFS
+    },
+    {
+      id: "coffee",
+      title: "Coffee and Controllers",
+      url: "/bgm/Coffee_and_Controllers.mp3",
+      tailTrimSec: 2.6,
+      gainTrim: 1.072, // -12.7 LUFS -> aligned to -12.1 LUFS
+    },
+    {
+      id: "steady",
+      title: "The Steady Hand",
+      url: "/bgm/The_Steady_Hand.mp3",
+      tailTrimSec: 2.7,
+      gainTrim: 1.072, // -12.7 LUFS -> aligned to -12.1 LUFS
     },
   ];
 
@@ -81,7 +102,8 @@
       this.bgmVolume = Math.max(0, Math.min(100, Number(readAudioPref("zjh_bgm_vol", "55")) || 0));
       this.sfxVolume = Math.max(0, Math.min(100, Number(readAudioPref("zjh_sfx_vol", "100")) || 0));
       const savedSelection = readAudioPref("zjh_bgm_choice", "shuffle");
-      this.bgmChoice = (savedSelection === "shuffle" || /^[0-2]$/.test(savedSelection)) ? savedSelection : "shuffle";
+      const isValidTrackChoice = /^\d+$/.test(savedSelection) && Number(savedSelection) < BGM_TRACKS.length;
+      this.bgmChoice = (savedSelection === "shuffle" || isValidTrackChoice) ? savedSelection : "shuffle";
       if (this.bgmChoice === "shuffle") {
         this.playMode = "shuffle";
         this.trackIndex = Math.floor(Math.random() * BGM_TRACKS.length);
@@ -98,7 +120,7 @@
       this.isDucked = false;
       this.onStateChange = null;
 
-      // HTMLAudioElement 用于流式播放三首 MP3（配合服务端 HTTP 206 Range）
+      // HTMLAudioElement 用于流式播放 BGM MP3（配合服务端 HTTP 206 Range）
       this.bgmEl = new Audio();
       this.bgmEl.preload = "metadata";
       this.bgmEl.loop = false;
@@ -114,7 +136,7 @@
       this.setSfxEnabled(Boolean(val));
     }
 
-    // 感知音量映射：BGM 三首实测均为 -12.1 LUFS，因此用 0.50 系数限制上限在 -18 LUFS，默认 55% ≈ -27.5 LUFS
+    // 感知音量映射：BGM 经 gainTrim 对齐后均为 -12.1 LUFS，因此用 0.50 系数限制上限在 -18 LUFS，默认 55% ≈ -27.5 LUFS
     _computeBgmTargetGain() {
       if (!this.bgmEnabled || this.bgmVolume <= 0) return 0;
       const track = BGM_TRACKS[this.trackIndex] || BGM_TRACKS[0];
