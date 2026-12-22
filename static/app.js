@@ -1002,6 +1002,7 @@
     lastActionId: null,
     lastChatId: null,
     lastResultHand: null,
+    shownSeatHandKeys: new Set(),
     wasMyTurn: false,
     myCardsRevealed: false,
     pkTimers: [],
@@ -1015,6 +1016,9 @@
     tableChipsHand: 0,
     turnDeadlineMs: null,
     turnTimerInterval: null,
+    autoNextDeadlineMs: null,
+    autoNextInterval: null,
+    lastPauseReqId: null,
     lastTickSec: null,
     lastGrantCount: null,
     lastLedgerEventId: null,
@@ -1026,6 +1030,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     toastContainer: $("toast-container"),
+    chipFxLayer: $("chip-fx-layer"),
     fxLayer: $("fx-layer"),
     screenVignette: $("screen-vignette"),
     actionCalloutLayer: $("action-callout-layer"),
@@ -1033,9 +1038,9 @@
     tableView: $("table-view"),
     feltTable: $("felt-table"),
     nicknameInput: $("nickname-input"),
+    btnRandomName: $("btn-random-name"),
     roomCodeInput: $("room-code-input"),
     btnToggleAdvanced: $("btn-toggle-advanced"),
-    advSummary: $("adv-summary"),
     advChevron: $("adv-chevron"),
     lobbyAdvancedSettings: $("lobby-advanced-settings"),
     cfgAnte: $("cfg-ante"),
@@ -1043,6 +1048,7 @@
     cfgChips: $("cfg-chips"),
     cfgRounds: $("cfg-rounds"),
     cfgTurnTimeout: $("cfg-turn-timeout"),
+    cfgAutoNext: $("cfg-auto-next"),
     cfgAiSpeed: $("cfg-ai-speed"),
     cfg235: $("cfg-235"),
     btnCreateRoom: $("btn-create-room"),
@@ -1085,6 +1091,7 @@
 
     opponentsLayer: $("opponents-layer"),
     tableChipsArena: $("table-chips-arena"),
+    tableBottomHud: $("table-bottom-hud"),
     potDisplay: $("pot-display"),
     potAmount: $("pot-amount"),
     roundDisplay: $("round-display"),
@@ -1114,6 +1121,8 @@
     dockLobby: $("dock-lobby"),
     dockPlaying: $("dock-playing"),
     btnStartHand: $("btn-start-hand"),
+    btnPauseAuto: $("btn-pause-auto"),
+    btnRequestPause: $("btn-request-pause"),
     btnReady: $("btn-ready"),
     btnAddBot: $("btn-add-bot"),
     btnGrantChips: $("btn-grant-chips"),
@@ -1343,6 +1352,7 @@
     enhanceCustomSelect(els.cfgChips);
     enhanceCustomSelect(els.cfgRounds, { alignRight: true });
     enhanceCustomSelect(els.cfgTurnTimeout);
+    enhanceCustomSelect(els.cfgAutoNext);
     enhanceCustomSelect(els.cfgAiSpeed);
     enhanceCustomSelect(els.inGameAiSpeed, { compact: true });
     enhanceCustomSelect(els.mAiSpeed, { pills: true });
@@ -1424,7 +1434,7 @@
       const chip = createChipDom(denom, "flying-chip");
       chip.style.left = `${startX + (Math.random() - 0.5) * 16}px`;
       chip.style.top = `${startY + (Math.random() - 0.5) * 12}px`;
-      els.fxLayer.appendChild(chip);
+      (els.chipFxLayer || els.fxLayer).appendChild(chip);
 
       setTimeout(() => {
         chip.style.left = `${landX}px`;
@@ -1475,7 +1485,7 @@
       const chip = createChipDom(item.denom, "flying-chip sweep-win");
       chip.style.left = `${item.x}px`;
       chip.style.top = `${item.y}px`;
-      els.fxLayer.appendChild(chip);
+      (els.chipFxLayer || els.fxLayer).appendChild(chip);
 
       setTimeout(() => {
         chip.style.left = `${dRect.left + dRect.width / 2 + (Math.random() - 0.5) * 24}px`;
@@ -1820,23 +1830,40 @@
   }
 
   // 顺子及以上大牌分级礼花特效（3=顺子, 4=金花, 5=顺金, 6=豹子）
-  function triggerBigHandCelebration(level, handName) {
+  function triggerBigHandCelebration(level, handName, anchorEl = null) {
     if (!level || level < 3) return;
     const tier = Math.min(6, Math.max(3, Number(level)));
     const w = window.innerWidth;
     const h = window.innerHeight;
 
+    // 计算特效基准点：自己看牌时以手牌正上方居中为锚点；比牌弹窗时以弹窗中上方为锚点
+    let cx = w * 0.5;
+    let bannerY = h * 0.22;
+    let burstY = h * 0.30;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+      const rect = anchorEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        cx = Math.max(116, Math.min(w - 116, rect.left + rect.width / 2));
+        bannerY = Math.max(76, Math.min(h - 140, rect.top - 48));
+        burstY = Math.max(96, Math.min(h - 110, rect.top - 10));
+      }
+    }
+    const spreadL = Math.max(56, cx - Math.min(180, w * 0.22));
+    const spreadR = Math.min(w - 56, cx + Math.min(180, w * 0.22));
+
     const presets = {
-      3: { kicker: "GOOD HAND", title: `✨ ${handName || "顺子"}！`, dur: 2200 },
-      4: { kicker: "FLUSH", title: `💐 ${handName || "金花"}！`, dur: 2550 },
-      5: { kicker: "STRAIGHT FLUSH", title: `🌟 ${handName || "顺金"}降临！`, dur: 2900 },
-      6: { kicker: "JACKPOT · THREE OF A KIND", title: `👑 惊天${handName || "豹子"}！`, dur: 3300 },
+      3: { kicker: "GOOD HAND", title: `✨ ${handName || "顺子"}！`, dur: 2300 },
+      4: { kicker: "FLUSH", title: `💐 ${handName || "金花"}！`, dur: 2650 },
+      5: { kicker: "STRAIGHT FLUSH", title: `🌟 ${handName || "顺金"}降临！`, dur: 3000 },
+      6: { kicker: "JACKPOT · THREE OF A KIND", title: `👑 惊天${handName || "豹子"}！`, dur: 3400 },
     };
     const cfg = presets[tier];
 
     els.fxLayer.querySelectorAll(".big-hand-banner").forEach((n) => n.remove());
     const banner = document.createElement("div");
     banner.className = `big-hand-banner tier-${tier}`;
+    banner.style.left = `${cx}px`;
+    banner.style.top = `${bannerY}px`;
     banner.style.setProperty("--banner-dur", `${cfg.dur}ms`);
     banner.innerHTML = `<span class="bh-kicker">${cfg.kicker}</span><span class="bh-title">${escapeHtml(cfg.title)}</span>`;
     els.fxLayer.appendChild(banner);
@@ -1845,51 +1872,121 @@
     sfx.bigHandFanfare(tier);
 
     if (tier === 3) {
-      spawnFireworkBurst(w * 0.5, h * 0.34, ["#4be1ec", "#f4c954", "#a7f3ff"], 22, 130);
-      spawnConfetti(34, w * 0.5, h * 0.32, 420);
+      spawnFireworkBurst(cx, burstY, ["#4be1ec", "#f4c954", "#a7f3ff", "#ffffff"], 44, 175);
+      setTimeout(() => spawnFireworkBurst(spreadL, Math.max(84, burstY - 26), ["#f4c954", "#4be1ec", "#fff2b2"], 32, 145), 160);
+      setTimeout(() => spawnFireworkBurst(spreadR, Math.max(84, burstY - 26), ["#a7f3ff", "#f4c954", "#4be1ec"], 32, 145), 280);
+      spawnConfetti(56, cx, bannerY, 520);
+      setTimeout(() => spawnConfetti(36, cx, burstY, 460), 220);
     } else if (tier === 4) {
       flashScreenVignette("flash-bighand-4");
-      spawnFireworkBurst(w * 0.32, h * 0.32, ["#2ecc71", "#f4c954", "#a8ffce"], 26, 155);
-      setTimeout(() => spawnFireworkBurst(w * 0.68, h * 0.32, ["#f4c954", "#4be1ec", "#fff2b2"], 26, 155), 220);
-      spawnConfetti(32, w * 0.34, h * 0.3, 420);
-      setTimeout(() => spawnConfetti(32, w * 0.66, h * 0.3, 420), 180);
+      spawnFireworkBurst(cx, burstY, ["#2ecc71", "#f4c954", "#a8ffce", "#fff2b2"], 48, 190);
+      setTimeout(() => spawnFireworkBurst(spreadL, Math.max(80, burstY - 30), ["#2ecc71", "#f4c954", "#a8ffce"], 42, 175), 150);
+      setTimeout(() => spawnFireworkBurst(spreadR, Math.max(80, burstY - 30), ["#f4c954", "#4be1ec", "#fff2b2"], 42, 175), 300);
+      setTimeout(() => spawnFireworkBurst(cx, Math.max(72, burstY - 60), ["#ffe680", "#2ecc71", "#ffffff"], 44, 185), 480);
+      spawnConfetti(68, spreadL, bannerY, 520);
+      setTimeout(() => spawnConfetti(68, spreadR, bannerY, 520), 180);
+      spawnStarShower(16, ["✨", "🌟", "💐"]);
     } else if (tier === 5) {
       flashScreenVignette("flash-bighand-5");
-      spawnFireworkBurst(w * 0.5, h * 0.28, ["#f4c954", "#c864ff", "#ff6b9d"], 34, 185);
-      setTimeout(() => spawnFireworkBurst(w * 0.26, h * 0.36, ["#c864ff", "#4be1ec", "#fff2b2"], 30, 165), 240);
-      setTimeout(() => spawnFireworkBurst(w * 0.74, h * 0.36, ["#ff6b9d", "#f4c954", "#e2b4ff"], 30, 165), 480);
-      spawnConfetti(48, w * 0.5, h * 0.28, 560);
-      setTimeout(() => spawnConfetti(40, w * 0.5, h * 0.36, 520), 340);
-      spawnStarShower(14, ["✨", "🌟", "💎"]);
+      spawnFireworkBurst(cx, burstY, ["#f4c954", "#c864ff", "#ff6b9d", "#ffffff"], 56, 210);
+      setTimeout(() => spawnFireworkBurst(spreadL, Math.max(80, burstY - 24), ["#c864ff", "#4be1ec", "#fff2b2"], 46, 185), 180);
+      setTimeout(() => spawnFireworkBurst(spreadR, Math.max(80, burstY - 24), ["#ff6b9d", "#f4c954", "#e2b4ff"], 46, 185), 340);
+      setTimeout(() => spawnFireworkBurst(cx, Math.max(70, burstY - 68), ["#ffe680", "#c864ff", "#ff6b9d"], 52, 200), 540);
+      setTimeout(() => spawnFireworkBurst(spreadL, Math.max(96, burstY + 12), ["#4be1ec", "#f4c954", "#ffffff"], 42, 170), 720);
+      spawnConfetti(84, cx, bannerY, 640);
+      setTimeout(() => spawnConfetti(76, cx, burstY, 600), 300);
+      spawnStarShower(26, ["✨", "🌟", "💎"]);
     } else {
       flashScreenVignette("flash-bighand-6");
       shakeTable();
       const bursts = [
-        { x: 0.5, y: 0.26, delay: 0, colors: ["#ffe680", "#ff5e7e", "#f4c954"], n: 40, r: 210 },
-        { x: 0.24, y: 0.34, delay: 200, colors: ["#c864ff", "#ffe680", "#4be1ec"], n: 34, r: 185 },
-        { x: 0.76, y: 0.34, delay: 380, colors: ["#ff5e7e", "#2ecc71", "#ffe680"], n: 34, r: 185 },
-        { x: 0.36, y: 0.22, delay: 620, colors: ["#f4c954", "#fff7cc", "#ff8f3f"], n: 36, r: 195 },
-        { x: 0.64, y: 0.22, delay: 840, colors: ["#ffe680", "#ff5e7e", "#c864ff"], n: 38, r: 205 },
+        { x: cx, y: burstY, delay: 0, colors: ["#ffe680", "#ff5e7e", "#f4c954", "#ffffff"], n: 64, r: 230 },
+        { x: spreadL, y: Math.max(84, burstY - 20), delay: 160, colors: ["#c864ff", "#ffe680", "#4be1ec"], n: 54, r: 205 },
+        { x: spreadR, y: Math.max(84, burstY - 20), delay: 320, colors: ["#ff5e7e", "#2ecc71", "#ffe680"], n: 54, r: 205 },
+        { x: cx, y: Math.max(68, burstY - 72), delay: 500, colors: ["#f4c954", "#fff7cc", "#ff8f3f"], n: 58, r: 215 },
+        { x: w * 0.22, y: h * 0.28, delay: 680, colors: ["#ffe680", "#ff5e7e", "#c864ff"], n: 52, r: 200 },
+        { x: w * 0.78, y: h * 0.28, delay: 840, colors: ["#4be1ec", "#ffe680", "#ff5e7e"], n: 52, r: 200 },
+        { x: cx, y: burstY, delay: 1020, colors: ["#fff7cc", "#f4c954", "#ff5e7e"], n: 60, r: 225 },
       ];
       bursts.forEach((b) => {
-        setTimeout(() => spawnFireworkBurst(w * b.x, h * b.y, b.colors, b.n, b.r), b.delay);
+        setTimeout(() => spawnFireworkBurst(b.x, b.y, b.colors, b.n, b.r), b.delay);
       });
-      spawnConfetti(54, w * 0.5, h * 0.26, 680);
-      setTimeout(() => spawnConfetti(44, w * 0.28, h * 0.32, 540), 320);
-      setTimeout(() => spawnConfetti(44, w * 0.72, h * 0.32, 540), 620);
-      spawnStarShower(22, ["👑", "✨", "🌟", "🎆"]);
+      spawnConfetti(90, cx, bannerY, 740);
+      setTimeout(() => spawnConfetti(70, spreadL, burstY, 620), 260);
+      setTimeout(() => spawnConfetti(70, spreadR, burstY, 620), 540);
+      spawnStarShower(36, ["👑", "✨", "🌟", "🎆"]);
+    }
+  }
+
+  const RANDOM_NICKNAMES = [
+    "摸鱼发哥", "带薪赌神", "工位阿星", "茶水间十三妹", "会议室老千",
+    "准点下班侠", "午休炸王", "全押小天才", "带薪憋大招", "顺子收割机",
+    "暗注摸鱼王", "咖啡续命局", "周五快乐人", "豹子绝缘体", "工牌战神",
+    "偷闲赌圣", "摸鱼小财神", "加注不眨眼", "闷牌老司机", "下班倒计时",
+    "薪水保卫战", "金花锦鲤", "丝滑弃牌王", "摸鱼首席官", "工位大赢家",
+    "PPT赌侠", "带薪冲浪手", "稳健小富豪", "发牌手克星", "划水高进"
+  ];
+
+  function rollRandomNickname() {
+    const current = els.nicknameInput.value.trim();
+    const pool = RANDOM_NICKNAMES.filter((n) => n !== current);
+    const picked = pool[Math.floor(Math.random() * pool.length)] || RANDOM_NICKNAMES[0];
+    els.nicknameInput.value = picked;
+    state.playerName = picked;
+    localStorage.setItem("zjh_player_name", picked);
+    sfx.uiClick();
+    if (els.btnRandomName) {
+      els.btnRandomName.classList.remove("rolling");
+      void els.btnRandomName.offsetWidth;
+      els.btnRandomName.classList.add("rolling");
     }
   }
 
   function showSeatBubble(playerId, text, variant = "") {
+    const isMe = Boolean(state.room && playerId === state.room.me);
+    const seat = isMe ? els.mySeatArea : findSeatElement(playerId);
+    pulseSeat(playerId);
+
+    // 使用全局最顶层 fxLayer 固定定位渲染，避免被顶栏遮挡或被牌桌区域裁切
+    if (els.fxLayer && seat) {
+      const rect = seat.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const div = document.createElement("div");
+        div.className = "float-bubble floating-fixed" + (variant ? " " + variant : "");
+        div.dataset.playerId = String(playerId);
+        div.textContent = text;
+        div.style.left = `${rect.left + rect.width / 2}px`;
+        div.style.top = "-9999px";
+        els.fxLayer.appendChild(div);
+
+        const bw = div.offsetWidth || 120;
+        const bh = div.offsetHeight || 28;
+        const minCx = bw / 2 + 8;
+        const maxCx = Math.max(minCx, window.innerWidth - bw / 2 - 8);
+        const cx = Math.min(maxCx, Math.max(minCx, rect.left + rect.width / 2));
+        const topY = Math.max(8, rect.top - bh - 6);
+
+        // 若同一玩家已有展示中的气泡，旧气泡轻微上移避免重叠
+        els.fxLayer.querySelectorAll(`.float-bubble.floating-fixed[data-player-id="${CSS.escape(String(playerId))}"]`).forEach((old) => {
+          if (old === div) return;
+          const prevTop = parseFloat(old.style.top) || topY;
+          old.style.top = `${Math.max(4, prevTop - bh - 6)}px`;
+        });
+
+        div.style.left = `${cx}px`;
+        div.style.top = `${topY}px`;
+        setTimeout(() => div.remove(), variant === "chat-bubble" ? 3300 : 2200);
+        return;
+      }
+    }
+
+    // 兜底：若座位尚未测量出尺寸，回退到槽位内渲染
     let slot = null;
-    const seat = findSeatElement(playerId);
-    if (state.room && playerId === state.room.me) {
+    if (isMe) {
       slot = els.myChatSlot || els.myBubbleSlot;
     } else if (seat) {
       slot = seat.querySelector(".seat-chat-slot") || seat.querySelector(".seat-bubble-slot");
     }
-    pulseSeat(playerId);
     if (!slot) return;
     const div = document.createElement("div");
     div.className = "float-bubble" + (variant ? " " + variant : "");
@@ -2054,14 +2151,17 @@
 
   function renderCards(container, cards, { mini = false, animMode = "" } = {}) {
     container.innerHTML = "";
-    container.className = "cards-hand" + (mini ? " mini" : " my-hand");
+    container.classList.add("cards-hand");
+    container.classList.toggle("mini", !!mini);
+    container.classList.toggle("my-hand", !mini);
     if (!cards || !cards.length) return;
     cards.forEach((c, idx) => container.appendChild(createCardEl(c, animMode, idx)));
   }
 
-  function getStatusInfo(p, roomStatus) {
+  function getStatusInfo(p, roomStatus, handNumber = 0) {
     if (roomStatus !== "playing") {
       if (p.is_busted) return { text: "筹码不足 · 观战", cls: "is-busted", overlay: false };
+      if (handNumber > 0) return { text: "等待下一局", cls: "waiting", overlay: false };
       if (p.is_host) return { text: "房主就绪", cls: "is-ready", overlay: false };
       if (p.ready) return { text: "✓ 已准备", cls: "is-ready", overlay: false };
       return { text: "未准备", cls: "waiting", overlay: false };
@@ -2074,8 +2174,12 @@
     return { text: "🙈 闷牌中", cls: "blind", overlay: true };
   }
 
-  function getLobbyReadyBadge(p, roomStatus) {
+  function getLobbyReadyBadge(p, roomStatus, handNumber = 0, isSelf = false) {
     if (roomStatus === "playing") return null;
+    if (handNumber > 0) {
+      return p.is_busted ? { text: "💸 筹码不足", cls: "is-busted" } : null;
+    }
+    if (!isSelf) return null;
     if (p.is_busted) return { text: "💸 筹码不足", cls: "is-busted" };
     if (p.is_host) return null;
     if (p.ready) return { text: "✓ 已准备", cls: "is-ready" };
@@ -2159,7 +2263,7 @@
     const isBlindSecret = !anyReveal;
 
     playPkTargetingBeam(pk.initiator_id, pk.target_id, pk.initiator_name, pk.target_name, () => {
-      els.pkModalTitle.textContent = isBlindSecret ? "荷官暗比" : (isSelfInPk ? "生死比牌" : "牌桌比牌");
+      els.pkModalTitle.textContent = "⚔️ 生死比牌";
 
       els.pkLeftName.textContent = pk.initiator_name;
       els.pkRightName.textContent = pk.target_name;
@@ -2598,10 +2702,50 @@
     }
   }
 
+  function stopAutoNextCountdown() {
+    if (state.autoNextInterval) {
+      clearInterval(state.autoNextInterval);
+      state.autoNextInterval = null;
+    }
+    state.autoNextDeadlineMs = null;
+  }
+
+  function updateAutoNextDisplay() {
+    const room = state.room;
+    if (!room || room.status !== "showdown" || state.autoNextDeadlineMs === null) return;
+    const sec = Math.max(0, Math.ceil((state.autoNextDeadlineMs - Date.now()) / 1000));
+    const amHost = room.host_id === room.me;
+    if (amHost && els.btnStartHand && !els.btnStartHand.classList.contains("hidden")) {
+      els.btnStartHand.textContent = sec > 0 ? `下一局 (${sec}s)` : "正在开始...";
+    }
+    if (!amHost && els.btnRequestPause && !els.btnRequestPause.classList.contains("hidden")) {
+      els.btnRequestPause.textContent = sec > 0 ? `✋ 请求暂停 (${sec}s)` : "✋ 请求暂停";
+    }
+  }
+
+  function syncAutoNextCountdown(room) {
+    if (
+      room.status === "showdown"
+      && room.hand_number > 0
+      && typeof room.auto_next_remaining_ms === "number"
+    ) {
+      state.autoNextDeadlineMs = Date.now() + room.auto_next_remaining_ms;
+      if (!state.autoNextInterval) {
+        state.autoNextInterval = setInterval(updateAutoNextDisplay, 250);
+      }
+      updateAutoNextDisplay();
+    } else {
+      stopAutoNextCountdown();
+    }
+  }
+
   // ==================== 主渲染函数 ====================
   function renderRoom(room) {
     const isNewHand = room.hand_number !== state.lastHandNumber && room.status === "playing";
 
+    if (isNewHand) {
+      state.shownSeatHandKeys.clear();
+    }
     // 若新一局已开始，清理残留比牌动画锁定
     if (isNewHand && state.pkRevealPending) {
       state.pkRevealPending = false;
@@ -2716,11 +2860,11 @@
         + (isOut ? " is-out" : "")
         + (!p.connected && !p.is_bot ? " is-offline" : "");
 
-      const st = getStatusInfo(p, room.status);
+      const st = getStatusInfo(p, room.status, room.hand_number);
       const orderHtml = p.turn_order > 0
         ? `<span class="order-badge ${p.is_first_actor ? "first-actor" : ""}">${p.is_first_actor ? "1·先手" : `#${p.turn_order}`}</span>`
         : "";
-      const nextHtml = p.is_next_turn ? '<span class="next-badge">🔜 下一位</span>' : "";
+      const nextHtml = p.is_next_turn ? '<span class="next-badge">下一位</span>' : "";
       const countdownHtml = (p.is_turn && room.turn_timeout > 0)
         ? `<span class="turn-countdown-pill" data-countdown-pid="${p.player_id}">⏱ ${Math.ceil((room.turn_remaining_ms || 0) / 1000)}s</span>`
         : (p.is_turn ? '<span class="turn-countdown-pill">⚡ 思考中</span>' : "");
@@ -2738,7 +2882,7 @@
         ? `<button class="btn-kick-bot" data-bot-id="${p.player_id}" title="移除机器人">✕</button>`
         : "";
 
-      const readyBadge = getLobbyReadyBadge(p, room.status);
+      const readyBadge = getLobbyReadyBadge(p, room.status, room.hand_number, false);
       const readyBadgeHtml = readyBadge
         ? `<span class="ready-badge ${readyBadge.cls}">${readyBadge.text}</span>`
         : "";
@@ -2751,10 +2895,17 @@
 
       let cardsRowHtml = "";
       if (p.cards && p.cards.length) {
-        const overlayHtml = p.hand_name
-          ? `<span class="card-state-overlay hand-show">【${escapeHtml(p.hand_name)}】</span>`
-          : (st.overlay ? `<span class="card-state-overlay ${st.cls}">${st.text}</span>` : "");
-        cardsRowHtml = `<div class="cards-stage"><div class="cards-slot"></div>${overlayHtml}</div>`;
+        const overlayHtml = (!p.hand_name && st.overlay)
+          ? `<span class="card-state-overlay ${st.cls}">${st.text}</span>`
+          : "";
+        let handBadgeHtml = "";
+        if (p.hand_name) {
+          const hbKey = `${room.hand_number}:${p.player_id}`;
+          const isFirstReveal = !state.shownSeatHandKeys.has(hbKey);
+          if (isFirstReveal) state.shownSeatHandKeys.add(hbKey);
+          handBadgeHtml = `<span class="hand-type-badge seat-hand-badge${isFirstReveal ? " anim-pop" : ""}">${escapeHtml(p.hand_name)}</span>`;
+        }
+        cardsRowHtml = `<div class="cards-stage"><div class="cards-slot"></div>${overlayHtml}</div>${handBadgeHtml}`;
       } else {
         const waitText = !p.connected && !p.is_bot ? "离线" : st.text;
         const waitCls = (!p.connected && !p.is_bot) ? "" : ` ${st.cls}`;
@@ -2779,7 +2930,7 @@
         <div class="seat-meta">
           <span class="seat-chips">● ${p.chips}</span>
           <span class="seat-pk-center">${pkWinHtml}</span>
-          <span class="seat-bet">${p.bet_total ? `已下 ${p.bet_total}` : ""}</span>
+          <span class="seat-bet">${p.bet_total ? `<span class="bet-long">已下 </span><span class="bet-short">下</span>${p.bet_total}` : ""}</span>
         </div>
       `;
 
@@ -2839,7 +2990,7 @@
         els.myOrderBadge.classList.add("hidden");
       }
 
-      const myReady = getLobbyReadyBadge(me, room.status);
+      const myReady = getLobbyReadyBadge(me, room.status, room.hand_number, true);
       if (myReady) {
         els.myReadyBadge.textContent = myReady.text;
         els.myReadyBadge.className = `ready-badge ${myReady.cls}`;
@@ -2877,12 +3028,12 @@
         if (room.status === "playing" && me.has_seen && Number(me.hand_level || 0) >= 3) {
           const lv = Number(me.hand_level);
           const hName = me.hand_name;
-          setTimeout(() => triggerBigHandCelebration(lv, hName), 420);
+          setTimeout(() => triggerBigHandCelebration(lv, hName, els.myCards), 420);
         }
       }
       renderCards(els.myCards, me.cards, { animMode: myAnim });
 
-      const mySt = getStatusInfo(me, room.status);
+      const mySt = getStatusInfo(me, room.status, room.hand_number);
       if (me.cards && me.cards.length && mySt.overlay && !me.hand_name) {
         els.myCardState.textContent = mySt.text;
         els.myCardState.className = `card-state-overlay ${mySt.cls}${hasRevealedNow ? " on-faceup" : ""}`;
@@ -2956,10 +3107,15 @@
       }
     }
 
+    // 结算时隐藏牌桌底池/轮次信息条，保持结算牌面清爽
+    if (els.tableBottomHud) {
+      els.tableBottomHud.classList.toggle("hidden", !isHeldForPk && room.status === "showdown");
+    }
+
     // 局末收筹码 + 亮牌结算（比牌冻结期间不展示结果横幅和结算弹窗）
     if (!isHeldForPk && room.status === "showdown" && room.last_result && room.last_result.winners.length) {
       const wNames = room.last_result.winners.map((w) => `${w.name}（${w.hand_name}）`).join("、");
-      els.resultBanner.textContent = `🏆 ${wNames} 赢得 ${room.last_result.pot} 筹码 · 查看全员亮牌`;
+      els.resultBanner.textContent = `🏆 ${wNames} 赢得 ${room.last_result.pot} 筹码`;
       els.resultBanner.classList.remove("hidden");
 
       if (room.hand_number !== state.lastResultHand) {
@@ -2998,7 +3154,17 @@
 
       els.btnStartHand.classList.toggle("hidden", !amHost);
       els.btnStartHand.disabled = !act.can_start;
-      els.btnStartHand.textContent = room.hand_number > 0 ? "开始下一局" : "开始游戏";
+      els.btnStartHand.textContent = room.hand_number > 0 ? "下一局" : "开始游戏";
+
+      if (els.btnPauseAuto) {
+        els.btnPauseAuto.classList.toggle("hidden", !act.can_pause_auto_next);
+      }
+      if (els.btnRequestPause) {
+        els.btnRequestPause.classList.toggle("hidden", !act.can_request_pause);
+        if (act.can_request_pause && state.autoNextDeadlineMs === null) {
+          els.btnRequestPause.textContent = "✋ 请求暂停";
+        }
+      }
 
       const showReadyBtn = !amHost && act.can_ready;
       els.btnReady.classList.toggle("hidden", !showReadyBtn);
@@ -3013,6 +3179,18 @@
       els.btnBorrowChips.classList.toggle("hidden", !act.can_borrow);
       els.btnShowLastReveal.classList.toggle("hidden", !room.last_result);
 
+      const visibleLobbyBtns = els.dockLobby.querySelectorAll(".btn:not(.hidden)").length;
+      els.dockLobby.classList.toggle("is-crowded", visibleLobbyBtns >= 5);
+
+      // 收到其他玩家请求暂停时，弹窗提醒房主及全房
+      const preq = room.pause_request_event;
+      if (preq && preq.id !== state.lastPauseReqId) {
+        state.lastPauseReqId = preq.id;
+        if (preq.player_id !== room.me) {
+          showToast(`✋ ${preq.player_name} 请求暂停下一局倒计时`);
+        }
+      }
+
       const myPending = room.my_pending_loans || [];
       let hintText = "";
       if (myPending.length) {
@@ -3021,6 +3199,10 @@
         hintText = "筹码不足底注，下一局将观战";
       } else if (room.players.length < 2) {
         hintText = `人数不足（${room.players.length}/${room.config.max_players}），请邀请好友或添加机器人`;
+      } else if (room.hand_number > 0) {
+        if (act.start_block_reason) hintText = act.start_block_reason;
+        else if (room.auto_next_paused) hintText = "已暂停自动开局";
+        else hintText = "";
       } else if (amHost) {
         hintText = act.can_start ? "" : (act.start_block_reason || "等待玩家准备...");
       } else if (!act.is_ready) {
@@ -3030,6 +3212,12 @@
       }
       els.waitingHint.textContent = hintText;
       els.waitingHint.classList.toggle("hidden", !hintText);
+    }
+
+    if (isHeldForPk) {
+      stopAutoNextCountdown();
+    } else {
+      syncAutoNextCountdown(room);
     }
 
     // 同步待确认借款弹窗 & 若账单弹窗已打开则实时刷新
@@ -3103,13 +3291,6 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  function updateAdvSummary() {
-    if (!els.advSummary) return;
-    const ante = els.cfgAnte.value;
-    const tt = Number(els.cfgTurnTimeout.value);
-    const ttLabel = tt === 0 ? "不限时" : `${tt}秒`;
-    els.advSummary.textContent = `底注${ante} · ${ttLabel}`;
-  }
   if (els.btnToggleAdvanced && els.lobbyAdvancedSettings) {
     els.btnToggleAdvanced.addEventListener("click", () => {
       const willShow = els.lobbyAdvancedSettings.classList.contains("hidden");
@@ -3117,10 +3298,6 @@
       els.btnToggleAdvanced.setAttribute("aria-expanded", willShow ? "true" : "false");
       if (els.advChevron) els.advChevron.textContent = willShow ? "收起 ▴" : "展开 ▾";
     });
-    [els.cfgAnte, els.cfgTurnTimeout].forEach((el) => {
-      if (el) el.addEventListener("change", updateAdvSummary);
-    });
-    updateAdvSummary();
   }
 
   els.btnCreateRoom.addEventListener("click", () => {
@@ -3136,6 +3313,7 @@
         starting_chips: Number(els.cfgChips.value),
         max_rounds: Number(els.cfgRounds.value),
         turn_timeout: Number(els.cfgTurnTimeout ? els.cfgTurnTimeout.value : 30),
+        auto_next_seconds: Number(els.cfgAutoNext ? els.cfgAutoNext.value : 30),
         ai_speed: els.cfgAiSpeed.value,
         rule_235_beats_leopard: els.cfg235.checked,
       },
@@ -3340,6 +3518,15 @@
   els.infoModal.querySelector(".modal-backdrop").addEventListener("click", closeInfoModal);
 
   els.btnStartHand.addEventListener("click", () => sendWS({ type: "start_hand" }));
+  if (els.btnPauseAuto) {
+    els.btnPauseAuto.addEventListener("click", () => sendWS({ type: "pause_auto_next" }));
+  }
+  if (els.btnRequestPause) {
+    els.btnRequestPause.addEventListener("click", () => {
+      sendWS({ type: "request_pause_auto_next" });
+      showToast("已向房主发送暂停请求");
+    });
+  }
   els.btnReady.addEventListener("click", () => {
     const willReady = Boolean(state.room && state.room.my_actions && !state.room.my_actions.is_ready);
     sfx.readyToggle(willReady);
@@ -3452,6 +3639,9 @@
   els.rulesModal.querySelector(".modal-backdrop").addEventListener("click", closeRules);
 
   // ==================== 初始化 ====================
+  if (els.btnRandomName) {
+    els.btnRandomName.addEventListener("click", rollRandomNickname);
+  }
   if (state.playerName) els.nicknameInput.value = state.playerName;
   const urlRoom = new URLSearchParams(location.search).get("room");
   if (urlRoom && !state.roomCode) {

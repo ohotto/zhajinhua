@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-多人炸金花 (Golden Flower) 零依赖 HTTP + WebSocket (RFC 6455) 实时联机服务器。
+摸鱼炸金花 (Golden Flower) 零依赖 HTTP + WebSocket (RFC 6455) 实时联机服务器。
 启动方式: python3 server.py [--host 0.0.0.0] [--port 8765]
 """
 
@@ -147,6 +147,8 @@ class ZhajinhuaServer:
         self.bot_tasks: Dict[str, asyncio.Task] = {}
         self.turn_timer_tasks: Dict[str, asyncio.Task] = {}
         self.turn_timer_keys: Dict[str, Tuple[int, int]] = {}
+        self.auto_next_tasks: Dict[str, asyncio.Task] = {}
+        self.auto_next_keys: Dict[str, Tuple[int, float]] = {}
 
     def _register_conn(self, room_code: str, conn: WebSocketConn) -> None:
         self.room_conns.setdefault(room_code, set()).add(conn)
@@ -172,9 +174,10 @@ class ZhajinhuaServer:
         for d in dead:
             self._unregister_conn(d)
 
-        # 检查是否轮到机器人行动 & 调度当前回合倒计时
+        # 检查是否轮到机器人行动、当前回合倒计时 & 局间自动开局倒计时
         self._maybe_schedule_bot(room)
         self._maybe_schedule_turn_timer(room)
+        self._maybe_schedule_auto_next_hand(room)
 
     def _cancel_turn_timer(self, room_code: str) -> None:
         task = self.turn_timer_tasks.pop(room_code, None)
@@ -232,6 +235,60 @@ class ZhajinhuaServer:
                 self.turn_timer_tasks.pop(room_code, None)
                 self.turn_timer_keys.pop(room_code, None)
 
+    def _cancel_auto_next_timer(self, room_code: str) -> None:
+        task = self.auto_next_tasks.pop(room_code, None)
+        self.auto_next_keys.pop(room_code, None)
+        if task and not task.done():
+            task.cancel()
+
+    def _maybe_schedule_auto_next_hand(self, room: GameRoom) -> None:
+        if (
+            room.status != "showdown"
+            or room.hand_number <= 0
+            or room.auto_next_hand_deadline is None
+        ):
+            self._cancel_auto_next_timer(room.code)
+            return
+
+        key = (room.hand_number, room.auto_next_hand_deadline)
+        existing = self.auto_next_tasks.get(room.code)
+        if existing and not existing.done() and self.auto_next_keys.get(room.code) == key:
+            return
+
+        self._cancel_auto_next_timer(room.code)
+        delay = max(0.05, room.auto_next_hand_deadline - time.time())
+        self.auto_next_keys[room.code] = key
+        self.auto_next_tasks[room.code] = asyncio.create_task(
+            self._run_auto_next_hand(room.code, room.hand_number, room.auto_next_hand_deadline, delay)
+        )
+
+    async def _run_auto_next_hand(
+        self, room_code: str, hand_number: int, deadline: float, delay: float
+    ) -> None:
+        try:
+            await asyncio.sleep(delay)
+            room = self.manager.get_room(room_code)
+            if not room:
+                return
+            if (
+                room.status != "showdown"
+                or room.hand_number != hand_number
+                or room.auto_next_hand_deadline != deadline
+            ):
+                return
+            ok, _ = room.start_hand()
+            if ok:
+                await self.broadcast_room(room)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            print(f"[AutoNext Error] room={room_code}: {exc}")
+        finally:
+            current = asyncio.current_task()
+            if self.auto_next_tasks.get(room_code) is current:
+                self.auto_next_tasks.pop(room_code, None)
+                self.auto_next_keys.pop(room_code, None)
+
     def _maybe_schedule_bot(self, room: GameRoom) -> None:
         if room.status != "playing" or not room.current_turn_id:
             return
@@ -262,25 +319,33 @@ class ZhajinhuaServer:
                     break
 
                 think_delay, look_delay = self._bot_delays(room.config.ai_speed)
+                action, params = room.choose_bot_action(bot.player_id)
+                delay_mult = float(params.get("delay_mult", 1.0))
+                effective_think = max(0.8, think_delay * delay_mult)
                 # 若刚发生比牌，留足时间让前端播放指向动画与逐张亮牌弹窗，避免连续比牌打断
                 if room.last_pk_event:
                     elapsed_ms = time.time() * 1000 - room.last_pk_event["ts"]
                     if elapsed_ms < 5800:
-                        think_delay = max(think_delay, (5800 - elapsed_ms) / 1000.0 + 0.4)
-                await asyncio.sleep(think_delay)
+                        effective_think = max(effective_think, (5800 - elapsed_ms) / 1000.0 + 0.4)
+                await asyncio.sleep(effective_think)
 
                 room = self.manager.get_room(room_code)
                 if not room or room.status != "playing" or room.current_turn_id != bot.player_id:
                     continue
 
-                action, params = room.choose_bot_action(bot.player_id)
                 if action == "look":
                     room.action_look(bot.player_id)
                     await self.broadcast_room(room)
-                    await asyncio.sleep(look_delay)
-                    if room.status != "playing" or room.current_turn_id != bot.player_id:
-                        continue
                     action, params = room.choose_bot_action(bot.player_id)
+                    post_mult = float(params.get("delay_mult", 1.0))
+                    await asyncio.sleep(max(0.7, look_delay * post_mult))
+                    room = self.manager.get_room(room_code)
+                    if not room or room.status != "playing" or room.current_turn_id != bot.player_id:
+                        continue
+
+                quip = params.get("quip")
+                if quip:
+                    room.emit_bot_chat(bot.player_id, str(quip))
 
                 if action == "call":
                     room.action_call(bot.player_id)
@@ -415,6 +480,22 @@ class ZhajinhuaServer:
             ok, err = room.start_hand()
             if not ok:
                 await conn.send_json({"type": "error", "message": err or "无法开始"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "pause_auto_next":
+            ok, err = room.pause_auto_next(conn.player_id)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "无法暂停"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "request_pause_auto_next":
+            ok, err = room.request_pause_auto_next(conn.player_id)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "无法请求暂停"})
                 return
             await self.broadcast_room(room)
             return
@@ -831,7 +912,7 @@ def get_lan_ip() -> str:
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="多人炸金花联机服务器")
+    parser = argparse.ArgumentParser(description="摸鱼炸金花联机服务器")
     parser.add_argument("--host", default="0.0.0.0", help="监听地址 (默认 0.0.0.0)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")), help="监听端口 (默认 8765)")
     args = parser.parse_args()
@@ -840,7 +921,7 @@ async def main() -> None:
     server = await asyncio.start_server(app.handle_client, args.host, args.port)
     lan_ip = get_lan_ip()
     print("=" * 56)
-    print("  ♠ ♥ 多人炸金花服务器已启动 ♦ ♣")
+    print("  ♠ ♥ 摸鱼炸金花服务器已启动 ♦ ♣")
     print(f"  本机访问 (PC):     http://localhost:{args.port}")
     print(f"  局域网访问 (手机): http://{lan_ip}:{args.port}")
     print("  按 Ctrl+C 停止服务")

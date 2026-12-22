@@ -1,5 +1,5 @@
 """
-多人炸金花 (Golden Flower) 核心游戏引擎
+摸鱼炸金花 (Golden Flower) 核心游戏引擎
 服务端权威状态机：房间管理、发牌、牌型比大小、闷牌/看牌下注、比牌战绩、轮次行动历史、AI速度与多性格决策。
 """
 
@@ -31,6 +31,7 @@ HAND_TYPE_NAMES = {
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 VALID_AI_SPEEDS = ("slow", "normal", "fast")
 VALID_TURN_TIMEOUTS = (0, 15, 20, 30, 45, 60)  # 0 表示无限时间
+VALID_AUTO_NEXT_SECONDS = (0, 15, 30, 45, 60)  # 0 表示手动开局，默认 30 秒
 
 BOT_NAMES = [
     "发哥",
@@ -158,6 +159,17 @@ class Player:
     lent_total: int = 0
     hands_played: int = 0
     hands_won: int = 0
+    # 本局行为与跨局桌内画像 / AI 拟人心态状态
+    seen_raises_this_hand: int = 0
+    blind_raises_this_hand: int = 0
+    profile_raises: int = 0
+    profile_bluffs_caught: int = 0
+    profile_showdowns: int = 0
+    bot_tilt: float = 0.0
+    bot_confidence: float = 0.0
+    bot_lose_streak: int = 0
+    bot_grudge_id: Optional[str] = None
+    bot_chatted_this_hand: bool = False
 
     @property
     def is_active_in_hand(self) -> bool:
@@ -180,6 +192,9 @@ class Player:
         self.action_history = []
         self.pk_wins = []
         self.turn_order = 0
+        self.seen_raises_this_hand = 0
+        self.blind_raises_this_hand = 0
+        self.bot_chatted_this_hand = False
 
     def record_action(self, round_num: int, label: str, amount: int = 0, set_round_label: bool = True) -> None:
         self.last_action = label
@@ -203,6 +218,7 @@ class RoomConfig:
     rule_235_beats_leopard: bool = True
     ai_speed: str = "normal"  # slow | normal | fast
     turn_timeout: int = 30    # 单步行动倒计时（秒），0 表示无限时间
+    auto_next_seconds: int = 30  # 局间自动开局倒计时（秒），0 表示仅手动开局
 
     def to_dict(self) -> dict:
         return {
@@ -214,6 +230,7 @@ class RoomConfig:
             "rule_235_beats_leopard": self.rule_235_beats_leopard,
             "ai_speed": self.ai_speed,
             "turn_timeout": self.turn_timeout,
+            "auto_next_seconds": self.auto_next_seconds,
         }
 
 
@@ -236,11 +253,15 @@ class GameRoom:
         self.hand_number: int = 0
         self.turn_deadline: Optional[float] = None
         self.turn_seq: int = 0
+        self.auto_next_hand_deadline: Optional[float] = None
+        self.auto_next_paused: bool = False
+        self.pause_request_event: Optional[dict] = None
         self.logs: List[dict] = []
         self.last_result: Optional[dict] = None
         self.last_pk_event: Optional[dict] = None
         self.last_action_event: Optional[dict] = None
         self.last_chat_event: Optional[dict] = None
+        self.bot_chat_count_this_hand: int = 0
         self.pending_loans: Dict[str, dict] = {}
         self.loan_history: List[dict] = []
         self.left_players_ledger: Dict[str, dict] = {}
@@ -276,6 +297,58 @@ class GameRoom:
             self.turn_deadline = time.time() + self.config.turn_timeout
         else:
             self.turn_deadline = None
+
+    def _refresh_auto_next_hand_deadline(self, reset: bool = False) -> None:
+        if (
+            self.status != "showdown"
+            or self.hand_number <= 0
+            or self.config.auto_next_seconds <= 0
+            or self.auto_next_paused
+        ):
+            self.auto_next_hand_deadline = None
+            return
+        eligible = [p for p in self.ordered_players() if p.chips >= self.config.ante]
+        if len(eligible) < 2:
+            self.auto_next_hand_deadline = None
+            return
+        if reset or self.auto_next_hand_deadline is None:
+            self.auto_next_hand_deadline = time.time() + self.config.auto_next_seconds
+
+    def pause_auto_next(self, host_id: str) -> Tuple[bool, Optional[str]]:
+        if host_id != self.host_id:
+            return False, "只有房主可以暂停倒计时"
+        if self.status != "showdown" or self.hand_number <= 0:
+            return False, "当前不在局间倒计时中"
+        if self.auto_next_hand_deadline is None:
+            return False, "当前没有运行中的倒计时"
+        self.auto_next_paused = True
+        self.auto_next_hand_deadline = None
+        self.pause_request_event = None
+        host = self.players.get(host_id)
+        host_name = host.name if host else "房主"
+        self._log(f"⏸ 房主 {host_name} 暂停了下一局自动倒计时", "info")
+        self.updated_at = time.time()
+        return True, None
+
+    def request_pause_auto_next(self, player_id: str) -> Tuple[bool, Optional[str]]:
+        if self.status != "showdown" or self.hand_number <= 0:
+            return False, "当前不在局间倒计时中"
+        if self.auto_next_hand_deadline is None:
+            return False, "当前倒计时已暂停"
+        p = self.players.get(player_id)
+        if not p or p.is_bot:
+            return False, "无效的玩家"
+        if p.player_id == self.host_id:
+            return self.pause_auto_next(player_id)
+        self.pause_request_event = {
+            "id": uuid.uuid4().hex[:8],
+            "player_id": p.player_id,
+            "player_name": p.name,
+            "ts": int(time.time() * 1000),
+        }
+        self._log(f"✋ {p.name} 请求暂停下一局自动倒计时", "info")
+        self.updated_at = time.time()
+        return True, None
 
     def _consume_pending_round_action_clear(self) -> None:
         if self.pending_round_action_clear:
@@ -370,6 +443,8 @@ class GameRoom:
         if not self.host_id or self.host_id not in self.players:
             self.host_id = pid
         self._log(f"{player.name} 加入了房间（{seat + 1}号座）", "join")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
         self.updated_at = time.time()
         return player, None
 
@@ -391,6 +466,8 @@ class GameRoom:
             return False, "未找到该机器人"
         del self.players[bot_id]
         self._log(f"移除了 {p.name}", "leave")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
         self.updated_at = time.time()
         return True, None
 
@@ -441,6 +518,8 @@ class GameRoom:
                 self._finish_hand_by_last_standing()
             elif self.current_turn_id == player_id:
                 self._advance_turn_after(p.seat)
+        elif self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
         self.updated_at = time.time()
 
     def set_connected(self, player_id: str, connected: bool) -> None:
@@ -452,6 +531,8 @@ class GameRoom:
     def toggle_ready(self, player_id: str) -> Tuple[bool, Optional[str]]:
         if self.status == "playing":
             return False, "对局进行中无法切换准备状态"
+        if self.hand_number > 0:
+            return False, "轮次中间无需准备，即将自动开始下一局"
         p = self.players.get(player_id)
         if not p:
             return False, "玩家不存在"
@@ -492,6 +573,8 @@ class GameRoom:
             "ts": int(time.time() * 1000),
         })
         self._log(f"💰 房主 {host_name} 给全体 {len(recipients)} 名玩家每人发放了 {amount} 筹码", "info")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
         self.updated_at = time.time()
         return True, None
 
@@ -570,6 +653,8 @@ class GameRoom:
             "ts": int(time.time() * 1000),
         })
         self._log(f"💸 {lender.name} 借给 {borrower.name} {amount} 筹码", "info")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
         self.updated_at = time.time()
         return True, None
 
@@ -665,12 +750,13 @@ class GameRoom:
         eligible = [p for p in self.ordered_players() if p.chips >= self.config.ante]
         if len(eligible) < 2:
             return False, f"至少需要 2 名筹码 ≥ {self.config.ante} 的玩家才能开始"
-        unready = [
-            p.name for p in eligible
-            if not p.is_bot and p.player_id != self.host_id and not p.ready
-        ]
-        if unready:
-            return False, f"等待玩家准备：{'、'.join(unready)}"
+        if self.hand_number == 0:
+            unready = [
+                p.name for p in eligible
+                if not p.is_bot and p.player_id != self.host_id and not p.ready
+            ]
+            if unready:
+                return False, f"等待玩家准备：{'、'.join(unready)}"
         return True, None
 
     def start_hand(self) -> Tuple[bool, Optional[str]]:
@@ -680,6 +766,10 @@ class GameRoom:
 
         self.hand_number += 1
         self.status = "playing"
+        self.auto_next_hand_deadline = None
+        self.auto_next_paused = False
+        self.pause_request_event = None
+        self.bot_chat_count_this_hand = 0
         self.pot = 0
         self.current_stake = self.config.ante
         self.round_num = 1
@@ -881,6 +971,11 @@ class GameRoom:
 
         self._consume_pending_round_action_clear()
         self.current_stake = new_stake
+        if p.has_seen:
+            p.seen_raises_this_hand += 1
+        else:
+            p.blind_raises_this_hand += 1
+        p.profile_raises += 1
         p.chips -= cost
         p.bet_total += cost
         self.pot += cost
@@ -931,6 +1026,9 @@ class GameRoom:
         target_level, _, target_hand_name = evaluate_hand(t.cards)
 
         loser.eliminated = True
+        if loser.is_bot:
+            loser.bot_grudge_id = winner.player_id
+            loser.bot_tilt = min(1.0, loser.bot_tilt + 0.35)
         loser.record_action(self.round_num, f"被 {winner.name} 比牌淘汰", 0, set_round_label=True)
         p.record_action(
             self.round_num,
@@ -1173,97 +1271,276 @@ class GameRoom:
         }
         self._end_hand_cleanup()
 
+    def emit_bot_chat(self, bot_id: str, text: str) -> None:
+        bot = self.players.get(bot_id)
+        clean = (text or "").strip()[:60]
+        if not bot or not bot.is_bot or not clean:
+            return
+        bot.bot_chatted_this_hand = True
+        self.bot_chat_count_this_hand += 1
+        self.last_chat_event = {
+            "id": uuid.uuid4().hex[:8],
+            "player_id": bot.player_id,
+            "player_name": bot.name,
+            "text": clean,
+            "ts": int(time.time() * 1000),
+        }
+        self._log(f"{bot.name}：{clean}", "chat")
+
+    def _update_table_profiles_and_moods(self) -> None:
+        winner_ids = set()
+        if self.last_result and self.last_result.get("winners"):
+            winner_ids = {w["player_id"] for w in self.last_result["winners"]}
+        showdown_rows = (self.last_result or {}).get("showdown_hands") or []
+        showdown_map = {r["player_id"]: r for r in showdown_rows}
+
+        for p in self.players.values():
+            if p.in_hand and p.cards and p.player_id in showdown_map:
+                p.profile_showdowns += 1
+                lv, _, _ = evaluate_hand(p.cards)
+                if lv == 1 and (p.seen_raises_this_hand + p.blind_raises_this_hand) > 0:
+                    p.profile_bluffs_caught += 1
+
+            if not p.is_bot:
+                continue
+            p.bot_tilt *= 0.65
+            p.bot_confidence *= 0.72
+            if not p.in_hand:
+                continue
+            if p.player_id in winner_ids:
+                p.bot_lose_streak = 0
+                p.bot_confidence = min(1.0, p.bot_confidence + 0.35)
+                p.bot_tilt = max(0.0, p.bot_tilt - 0.35)
+                p.bot_grudge_id = None
+            else:
+                p.bot_lose_streak += 1
+                if p.bet_total >= self.config.ante * 6:
+                    p.bot_tilt = min(1.0, p.bot_tilt + 0.32)
+                    p.bot_confidence = max(-0.5, p.bot_confidence - 0.25)
+                if p.bot_lose_streak >= 3:
+                    p.bot_tilt = min(1.0, p.bot_tilt + 0.20)
+
     def _end_hand_cleanup(self) -> None:
+        self._update_table_profiles_and_moods()
         self.status = "showdown"
         self.current_turn_id = None
         self._reset_turn_deadline()
+        self.auto_next_paused = False
+        self.pause_request_event = None
         for p in self.players.values():
             p.ready = (p.chips >= self.config.ante) if p.is_bot else False
+        self._refresh_auto_next_hand_deadline(reset=True)
+
+    def _maybe_bot_quip(self, bot: Player, category: str, prob: float) -> Optional[str]:
+        if bot.bot_chatted_this_hand or self.bot_chat_count_this_hand >= 2:
+            return None
+        if random.random() >= prob:
+            return None
+        lines = {
+            "scared_fold": ["哥们你这牌真这么大？算了算了", "太凶了，溜了溜了", "这注接不起，先撤一步"],
+            "grudge_pk": ["刚才那笔账该算算了，开！", "我不信你有那么大，比一下！", "来来来，看看谁在偷鸡"],
+            "catch_bluff": ["总感觉你在偷鸡，跟了！", "我就赌你没牌，接了"],
+            "short_shove": ["烂命一条，拼了！", "就剩这点筹码，干脆干到底"],
+            "big_raise": ["这把我觉得可以加点", "意思意思，跟不跟？"],
+            "blind_fun": ["不看牌才刺激，继续闷", "盲人摸象，再闷一手"],
+        }.get(category)
+        return random.choice(lines) if lines else None
 
     def choose_bot_action(self, bot_id: str) -> Tuple[str, dict]:
         bot = self.players.get(bot_id)
         if not bot or not bot.is_active_in_hand:
-            return ("fold", {})
+            return ("fold", {"delay_mult": 0.6})
 
         active = self.active_players()
         others = [p for p in active if p.player_id != bot_id]
+        if not others:
+            return ("call", {"delay_mult": 0.7})
+
         level, tiebreak, _ = evaluate_hand(bot.cards)
         raises = self.available_raise_stakes(bot)
-        stake_ratio = self.current_stake / max(1, self.config.ante)
+        ante = max(1, self.config.ante)
+        stake_ratio = self.current_stake / ante
         style = bot.bot_style
 
-        if not bot.has_seen:
-            blind_stay_prob = {
-                "aggressive": 0.78 if self.round_num == 1 else (0.50 if self.round_num == 2 else 0.25),
-                "bluffer": 0.72 if self.round_num == 1 else (0.45 if self.round_num == 2 else 0.20),
-                "balanced": 0.55 if self.round_num == 1 else (0.28 if self.round_num == 2 else 0.10),
-            }.get(style, 0.55)
+        # ==================== 第 1 层：观察对手动作与桌内画像（读牌） ====================
+        opponent_threats: Dict[str, float] = {}
+        max_threat = 0.0
+        bluffer_suspect_ids: set[str] = set()
+        for op in others:
+            t = op.seen_raises_this_hand * 14.0 + op.blind_raises_this_hand * 7.0
+            if op.all_in:
+                t += 18.0
+            if op.has_seen and self.round_num >= 2:
+                t += 4.0
+            if op.profile_showdowns >= 2:
+                bluff_rate = op.profile_bluffs_caught / op.profile_showdowns
+                if bluff_rate >= 0.35:
+                    t *= 0.65
+                    bluffer_suspect_ids.add(op.player_id)
+                elif bluff_rate == 0.0 and op.profile_showdowns >= 3:
+                    t *= 1.20
+            opponent_threats[op.player_id] = t
+            if t > max_threat:
+                max_threat = t
 
-            if stake_ratio <= 4 and random.random() < blind_stay_prob:
-                if raises and style == "aggressive" and self.round_num <= 2 and random.random() < 0.35:
-                    return ("raise", {"stake": raises[0]})
-                if self.can_pk(bot) and len(others) == 1 and random.random() < 0.22:
-                    return ("pk", {"target_id": others[0].player_id})
-                return ("call", {})
-            return ("look", {})
+        heads_up = len(others) == 1
+        multi_way = len(others) >= 3
 
-        if level == 6:
-            score = 98
-        elif level == 5:
-            score = 92 + (tiebreak[0] / 14) * 4
-        elif level == 4:
-            score = 80 + (tiebreak[0] / 14) * 10
-        elif level == 3:
-            score = 68 + (tiebreak[0] / 14) * 10
-        elif level == 2:
-            score = 42 + ((tiebreak[0] - 2) / 12) * 22
-        else:
-            if self.config.rule_235_beats_leopard and is_special_235(bot.cards) and stake_ratio >= 3:
-                score = 52
-            else:
-                score = 10 + (tiebreak[0] / 14) * 24 + (tiebreak[1] / 14) * 5
+        # ==================== 第 2 层：筹码得失感与沉没成本 ====================
+        start_chips = max(1, self.config.starting_chips)
+        stack_ratio = bot.chips / start_chips
+        call_cost = self.call_cost(bot)
+        cost_ratio = call_cost / max(1, bot.chips)
+        pot_odds = call_cost / max(1, self.pot + call_cost)
+        sunk_ratio = bot.bet_total / max(1, bot.bet_total + bot.chips)
+        is_short_stack = stack_ratio < 0.28 or cost_ratio >= 0.45
+        is_big_stack = stack_ratio >= 1.8
+        is_pot_committed = sunk_ratio >= 0.36 or pot_odds <= 0.16
+
+        # ==================== 第 3 层：跨局情绪与复仇状态机 ====================
+        tilt = bot.bot_tilt
+        conf = bot.bot_confidence
+        grudge_alive = bool(bot.bot_grudge_id and any(o.player_id == bot.bot_grudge_id for o in others))
 
         def pick_pk_target() -> str:
+            if grudge_alive and random.random() < (0.72 if tilt >= 0.25 else 0.45):
+                return bot.bot_grudge_id  # type: ignore[return-value]
+            suspects = [p for p in others if p.player_id in bluffer_suspect_ids]
+            if suspects and random.random() < 0.65:
+                return random.choice(suspects).player_id
             seen_others = [p for p in others if p.has_seen]
             pool = seen_others if seen_others else others
+            if level <= 2:
+                pool = sorted(pool, key=lambda p: opponent_threats.get(p.player_id, 0.0))
+                return pool[0].player_id
             return random.choice(pool).player_id
 
-        if score >= 78:
-            if raises and random.random() < (0.65 if style != "balanced" else 0.45):
-                idx = min(len(raises) - 1, 1 if score >= 90 and random.random() < 0.4 else 0)
-                return ("raise", {"stake": raises[idx]})
-            if self.can_pk(bot) and self.round_num >= 4 and random.random() < 0.4:
-                return ("pk", {"target_id": pick_pk_target()})
-            return ("call", {})
+        # -------------------- 闷牌阶段决策 --------------------
+        if not bot.has_seen:
+            base_blind = {
+                "aggressive": 0.76 if self.round_num == 1 else (0.48 if self.round_num == 2 else 0.22),
+                "bluffer": 0.70 if self.round_num == 1 else (0.42 if self.round_num == 2 else 0.18),
+                "balanced": 0.54 if self.round_num == 1 else (0.26 if self.round_num == 2 else 0.08),
+            }.get(style, 0.54)
 
-        if score >= 52:
-            if raises and self.round_num <= 3 and stake_ratio <= 5 and random.random() < 0.42:
-                return ("raise", {"stake": raises[0]})
-            if self.can_pk(bot) and (self.round_num >= 3 or (self.round_num == 2 and random.random() < 0.35)):
-                return ("pk", {"target_id": pick_pk_target()})
-            return ("call", {})
+            if max_threat >= 14:
+                base_blind -= 0.30
+            if is_short_stack and style == "balanced":
+                base_blind -= 0.22
+            if is_big_stack:
+                base_blind += 0.10
+            if tilt >= 0.35:
+                base_blind += 0.16
+            if heads_up:
+                base_blind += 0.08
 
-        if score >= 32:
-            if self.round_num <= 2 and stake_ratio <= 4:
-                if raises and style == "bluffer" and random.random() < 0.28:
-                    return ("raise", {"stake": raises[0]})
-                return ("call", {})
-            if self.can_pk(bot) and stake_ratio <= 6 and random.random() < 0.58:
-                return ("pk", {"target_id": pick_pk_target()})
-            if stake_ratio <= 3 and random.random() < 0.55:
-                return ("call", {})
-            return ("fold", {})
+            blind_stay_prob = max(0.05, min(0.90, base_blind))
+            if stake_ratio <= (5 if is_big_stack or tilt > 0.4 else 4) and random.random() < blind_stay_prob:
+                if raises and (style == "aggressive" or is_big_stack) and self.round_num <= 2 and max_threat < 14 and random.random() < 0.32:
+                    q = self._maybe_bot_quip(bot, "blind_fun", 0.20)
+                    return ("raise", {"stake": raises[0], "delay_mult": 0.85, "quip": q})
+                if self.can_pk(bot) and heads_up and random.random() < (0.28 + tilt * 0.18):
+                    return ("pk", {"target_id": others[0].player_id, "delay_mult": 1.0})
+                q = self._maybe_bot_quip(bot, "blind_fun", 0.12 if self.round_num >= 2 else 0.06)
+                return ("call", {"delay_mult": 0.85, "quip": q})
+            return ("look", {"delay_mult": 0.95})
 
-        bluff_chance = 0.36 if style == "bluffer" else (0.24 if style == "aggressive" else 0.14)
-        if self.round_num == 1 and stake_ratio <= 2 and random.random() < (0.55 + bluff_chance * 0.5):
-            if raises and random.random() < bluff_chance:
-                return ("raise", {"stake": raises[0]})
-            return ("call", {})
-        if self.can_pk(bot) and self.round_num == 2 and stake_ratio <= 2 and random.random() < 0.35:
-            return ("pk", {"target_id": pick_pk_target()})
-        if raises and stake_ratio <= 3 and random.random() < bluff_chance * 0.65:
-            return ("raise", {"stake": raises[0]})
-        return ("fold", {})
+        # -------------------- 看牌后基础牌力打分 (0..100) --------------------
+        if level == 6:
+            score = 98.0
+        elif level == 5:
+            score = 92.0 + (tiebreak[0] / 14.0) * 4.0
+        elif level == 4:
+            score = 80.0 + (tiebreak[0] / 14.0) * 10.0
+        elif level == 3:
+            score = 68.0 + (tiebreak[0] / 14.0) * 10.0
+        elif level == 2:
+            score = 42.0 + ((tiebreak[0] - 2) / 12.0) * 22.0
+        else:
+            if self.config.rule_235_beats_leopard and is_special_235(bot.cards) and stake_ratio >= 3:
+                score = 54.0
+            else:
+                score = 10.0 + (tiebreak[0] / 14.0) * 24.0 + (tiebreak[1] / 14.0) * 5.0
+
+        # 融合场内读牌、筹码得失感与情绪，计算「等效决策分 eff_score」
+        eff_score = score
+        eff_score -= min(22.0, max_threat * 0.62)
+        if heads_up:
+            eff_score += 6.5
+        elif multi_way:
+            eff_score -= 5.0
+        if is_pot_committed:
+            eff_score += 7.0
+        if is_short_stack:
+            if style == "balanced":
+                eff_score -= 8.0
+            else:
+                eff_score += 6.5
+        elif is_big_stack:
+            eff_score += 4.5
+        eff_score += tilt * 9.0 + conf * 6.0
+
+        # 1) 强牌档
+        if score >= 78 or eff_score >= 76:
+            if self.round_num <= 2 and max_threat < 14 and random.random() < (0.32 if style == "balanced" else 0.18):
+                return ("call", {"delay_mult": 1.25})
+            raise_prob = (0.68 if style != "balanced" else 0.48) + conf * 0.12
+            if raises and random.random() < min(0.88, raise_prob):
+                idx = min(len(raises) - 1, 1 if (score >= 90 or is_big_stack) and random.random() < 0.42 else 0)
+                q = self._maybe_bot_quip(bot, "big_raise", 0.22)
+                return ("raise", {"stake": raises[idx], "delay_mult": 1.05, "quip": q})
+            if self.can_pk(bot) and (self.round_num >= 4 or (heads_up and self.round_num >= 3 and random.random() < 0.45)):
+                return ("pk", {"target_id": pick_pk_target(), "delay_mult": 1.0})
+            return ("call", {"delay_mult": 0.95})
+
+        # 2) 中强牌档
+        if eff_score >= 52:
+            if raises and self.round_num <= 3 and stake_ratio <= 5 and max_threat < 18 and random.random() < (0.36 + conf * 0.12):
+                return ("raise", {"stake": raises[0], "delay_mult": 1.1})
+            if self.can_pk(bot) and (self.round_num >= 3 or (self.round_num == 2 and (max_threat >= 14 or grudge_alive or random.random() < 0.38))):
+                target = pick_pk_target()
+                q_cat = "grudge_pk" if (grudge_alive and target == bot.bot_grudge_id) else "catch_bluff"
+                q = self._maybe_bot_quip(bot, q_cat, 0.24 if (grudge_alive or max_threat >= 14) else 0.12)
+                return ("pk", {"target_id": target, "delay_mult": 1.32 if max_threat >= 14 else 1.05, "quip": q})
+            q = self._maybe_bot_quip(bot, "short_shove", 0.28) if (call_cost >= bot.chips) else None
+            return ("call", {"delay_mult": 1.28 if max_threat >= 14 else 1.0, "quip": q})
+
+        # 3) 纠结边缘牌档
+        if eff_score >= 30:
+            if max_threat >= 22 and not is_pot_committed and style == "balanced" and random.random() < 0.72:
+                q = self._maybe_bot_quip(bot, "scared_fold", 0.26)
+                return ("fold", {"delay_mult": 1.35, "quip": q})
+            if self.can_pk(bot) and (is_pot_committed or stake_ratio <= 6) and random.random() < (0.56 + tilt * 0.18):
+                target = pick_pk_target()
+                q = self._maybe_bot_quip(bot, "grudge_pk" if target == bot.bot_grudge_id else "catch_bluff", 0.22)
+                return ("pk", {"target_id": target, "delay_mult": 1.35, "quip": q})
+            if (self.round_num <= 2 and stake_ratio <= 4) or is_pot_committed:
+                if raises and (style == "bluffer" or heads_up) and max_threat < 14 and random.random() < 0.26:
+                    return ("raise", {"stake": raises[0], "delay_mult": 1.15})
+                q = self._maybe_bot_quip(bot, "short_shove", 0.26) if (call_cost >= bot.chips) else None
+                return ("call", {"delay_mult": 1.28 if max_threat >= 14 else 1.0, "quip": q})
+            if stake_ratio <= 3 and random.random() < 0.50:
+                return ("call", {"delay_mult": 1.2})
+            q = self._maybe_bot_quip(bot, "scared_fold", 0.22 if max_threat >= 14 else 0.08)
+            return ("fold", {"delay_mult": 1.15 if max_threat >= 14 else 0.72, "quip": q})
+
+        # 4) 弱牌 / 散牌档
+        bluff_chance = (0.34 if style == "bluffer" else (0.22 if style == "aggressive" else 0.10))
+        if heads_up and max_threat < 14:
+            bluff_chance += 0.14
+        if multi_way or max_threat >= 16:
+            bluff_chance *= 0.35
+        if tilt >= 0.4:
+            bluff_chance += 0.10
+
+        if raises and stake_ratio <= 3 and max_threat < 14 and random.random() < bluff_chance:
+            return ("raise", {"stake": raises[0], "delay_mult": 1.1})
+        if self.round_num == 1 and stake_ratio <= 2 and max_threat < 14 and random.random() < (0.40 + bluff_chance * 0.5):
+            return ("call", {"delay_mult": 0.9})
+        if self.can_pk(bot) and heads_up and is_pot_committed and random.random() < (0.35 + tilt * 0.20):
+            return ("pk", {"target_id": others[0].player_id, "delay_mult": 1.3})
+        q = self._maybe_bot_quip(bot, "scared_fold", 0.20 if max_threat >= 14 else 0.05)
+        return ("fold", {"delay_mult": 0.58 if max_threat < 14 else 0.95, "quip": q})
 
     def serialize_for(self, viewer_id: str) -> dict:
         viewer = self.players.get(viewer_id)
@@ -1407,6 +1684,8 @@ class GameRoom:
             "can_grant": False,
             "can_borrow": False,
             "loan_lenders": [],
+            "can_pause_auto_next": False,
+            "can_request_pause": False,
         }
 
         if viewer:
@@ -1435,7 +1714,7 @@ class GameRoom:
                 ok_start, start_err = self.can_start()
                 my_actions["can_start"] = (viewer.player_id == self.host_id) and ok_start
                 my_actions["start_block_reason"] = "" if ok_start else (start_err or "")
-                my_actions["can_ready"] = (viewer.player_id != self.host_id) and (viewer.chips >= self.config.ante)
+                my_actions["can_ready"] = (self.hand_number == 0) and (viewer.player_id != self.host_id) and (viewer.chips >= self.config.ante)
                 my_actions["is_ready"] = bool(viewer.ready)
                 my_actions["can_grant"] = (viewer.player_id == self.host_id)
                 lenders = [
@@ -1445,6 +1724,9 @@ class GameRoom:
                 ]
                 my_actions["loan_lenders"] = lenders
                 my_actions["can_borrow"] = len(lenders) > 0
+                has_auto_timer = (self.status == "showdown" and self.hand_number > 0 and self.auto_next_hand_deadline is not None)
+                my_actions["can_pause_auto_next"] = (viewer.player_id == self.host_id) and has_auto_timer
+                my_actions["can_request_pause"] = (viewer.player_id != self.host_id) and (not viewer.is_bot) and has_auto_timer
 
         turn_remaining_ms: Optional[int] = None
         if (
@@ -1454,6 +1736,14 @@ class GameRoom:
             and self.turn_deadline is not None
         ):
             turn_remaining_ms = max(0, int((self.turn_deadline - time.time()) * 1000))
+
+        auto_next_remaining_ms: Optional[int] = None
+        if (
+            self.status == "showdown"
+            and self.hand_number > 0
+            and self.auto_next_hand_deadline is not None
+        ):
+            auto_next_remaining_ms = max(0, int((self.auto_next_hand_deadline - time.time()) * 1000))
 
         return {
             "room_code": self.code,
@@ -1468,6 +1758,9 @@ class GameRoom:
             "next_turn_id": next_tid,
             "turn_timeout": self.config.turn_timeout,
             "turn_remaining_ms": turn_remaining_ms,
+            "auto_next_remaining_ms": auto_next_remaining_ms,
+            "auto_next_paused": self.auto_next_paused,
+            "pause_request_event": self.pause_request_event,
             "turn_seq": self.turn_seq,
             "players": players_payload,
             "me": viewer_id,
@@ -1520,6 +1813,13 @@ class RoomManager:
                     tt = int(config_data.get("turn_timeout", 30))
                     if tt in VALID_TURN_TIMEOUTS:
                         cfg.turn_timeout = tt
+                except (TypeError, ValueError):
+                    pass
+            if "auto_next_seconds" in config_data:
+                try:
+                    ans = int(config_data.get("auto_next_seconds", 30))
+                    if ans in VALID_AUTO_NEXT_SECONDS:
+                        cfg.auto_next_seconds = ans
                 except (TypeError, ValueError):
                     pass
 
