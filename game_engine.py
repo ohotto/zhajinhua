@@ -1553,7 +1553,9 @@ class GameRoom:
         for p in self.ordered_players():
             reveal_cards = False
             if p.in_hand and p.cards:
-                if p.player_id == viewer_id and (p.has_seen or self.status == "showdown"):
+                if p.player_id == viewer_id and (
+                    p.has_seen or p.folded or p.eliminated or self.status == "showdown"
+                ):
                     reveal_cards = True
                 elif show_all:
                     reveal_cards = True
@@ -1626,8 +1628,9 @@ class GameRoom:
             # 比牌可见规则：
             # 1) 局末结算 (show_all) 双方全亮；
             # 2) 双方均已看牌时，参与双方可互相看牌；
-            # 3) 自己处于闷牌状态时使用荷官暗比（双方均不显示，且继续保持闷牌）；
-            # 4) 自己已看牌而对手闷牌时，仅显示自己的牌。
+            # 3) 自己处于闷牌状态且胜出时使用荷官暗比（双方均不显示，且继续保持闷牌）；
+            # 4) 自己已看牌而对手闷牌时，仅显示自己的牌；
+            # 5) 自己闷牌出局（比牌落败）时，仅展示自己的牌，对手底牌仍保密。
             if show_all:
                 show_init_cards = True
                 show_target_cards = True
@@ -1638,6 +1641,9 @@ class GameRoom:
                 else:
                     show_init_cards = is_init_viewer
                     show_target_cards = is_target_viewer
+            elif is_self_participant and viewer_id == pk["loser_id"]:
+                show_init_cards = is_init_viewer
+                show_target_cards = is_target_viewer
             else:
                 show_init_cards = False
                 show_target_cards = False

@@ -2239,6 +2239,11 @@
       if (p.player_id === pk.loser_id) {
         p.eliminated = false;
         p.round_action = "";
+        if (p.player_id === cloned.me && !p.has_seen) {
+          p.cards = [null, null, null];
+          p.hand_name = "";
+          p.hand_level = 0;
+        }
       }
       if (p.player_id === pk.winner_id && Array.isArray(p.pk_wins) && p.pk_wins.length) {
         p.pk_wins = p.pk_wins.slice(0, -1);
