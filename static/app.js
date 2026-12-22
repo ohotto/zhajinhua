@@ -3159,7 +3159,17 @@
       els.btnStartHand.textContent = room.hand_number > 0 ? "下一局" : "开始游戏";
 
       if (els.btnPauseAuto) {
-        els.btnPauseAuto.classList.toggle("hidden", !act.can_pause_auto_next);
+        const autoPaused = Boolean(
+          amHost &&
+          room.status === "showdown" &&
+          room.hand_number > 0 &&
+          room.auto_next_paused &&
+          Number((room.config && room.config.auto_next_seconds) || 0) > 0
+        );
+        const showPause = act.can_pause_auto_next || autoPaused;
+        els.btnPauseAuto.classList.toggle("hidden", !showPause);
+        els.btnPauseAuto.disabled = autoPaused;
+        els.btnPauseAuto.textContent = autoPaused ? "已暂停" : "⏸ 暂停";
       }
       if (els.btnRequestPause) {
         els.btnRequestPause.classList.toggle("hidden", !act.can_request_pause);
@@ -3204,7 +3214,6 @@
         centerHintText = `人数不足（${room.players.length}/${room.config.max_players}），请邀请好友或添加机器人`;
       } else if (room.hand_number > 0) {
         if (act.start_block_reason) hintText = act.start_block_reason;
-        else if (room.auto_next_paused) hintText = "已暂停自动开局";
         else hintText = "";
       } else if (amHost) {
         hintText = act.can_start ? "" : (act.start_block_reason || "等待玩家准备...");
