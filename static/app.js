@@ -1129,6 +1129,7 @@
     btnBorrowChips: $("btn-borrow-chips"),
     btnShowLastReveal: $("btn-show-last-reveal"),
     waitingHint: $("waiting-hint"),
+    tableCenterHint: $("table-center-hint"),
 
     btnLook: $("btn-look"),
     btnFold: $("btn-fold"),
@@ -3131,6 +3132,7 @@
     if (room.status === "playing") {
       els.dockLobby.classList.add("hidden");
       els.dockPlaying.classList.remove("hidden");
+      els.tableCenterHint.classList.add("hidden");
 
       els.btnLook.disabled = !act.can_look;
       els.btnLook.textContent = me && me.has_seen ? "已看牌" : "看牌";
@@ -3193,12 +3195,13 @@
 
       const myPending = room.my_pending_loans || [];
       let hintText = "";
+      let centerHintText = "";
       if (myPending.length) {
         hintText = `已向 ${myPending[0].lender_name} 发起借款 ${myPending[0].amount}，等待确认`;
       } else if (act.is_busted) {
         hintText = "筹码不足底注，下一局将观战";
       } else if (room.players.length < 2) {
-        hintText = `人数不足（${room.players.length}/${room.config.max_players}），请邀请好友或添加机器人`;
+        centerHintText = `人数不足（${room.players.length}/${room.config.max_players}），请邀请好友或添加机器人`;
       } else if (room.hand_number > 0) {
         if (act.start_block_reason) hintText = act.start_block_reason;
         else if (room.auto_next_paused) hintText = "已暂停自动开局";
@@ -3212,6 +3215,8 @@
       }
       els.waitingHint.textContent = hintText;
       els.waitingHint.classList.toggle("hidden", !hintText);
+      els.tableCenterHint.textContent = centerHintText;
+      els.tableCenterHint.classList.toggle("hidden", !centerHintText);
     }
 
     if (isHeldForPk) {
@@ -3242,13 +3247,15 @@
     if (!state.room) return;
     const opts = state.room.my_actions.raise_options || [];
     if (!opts.length) return;
-    els.popoverTitle.textContent = "选择加注金额";
+    els.popoverTitle.textContent = "加注";
     els.popoverBody.innerHTML = "";
+    const mePlayer = state.room.players.find((p) => p.player_id === state.room.me);
+    const hasSeen = Boolean(mePlayer && mePlayer.has_seen);
     opts.forEach((o) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-gold btn-sm";
-      btn.textContent = `投入 ${o.cost}（闷档 ${o.stake}）`;
+      btn.textContent = hasSeen ? `${o.cost} · 闷注 ${o.stake}` : `${o.cost}`;
       btn.addEventListener("click", () => {
         sendWS({ type: "raise", stake: o.stake });
         closePopover();

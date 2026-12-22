@@ -819,6 +819,27 @@ html, body {
   justify-content: center;
 }
 
+/* 牌桌中央提示（如开局前人数不足） */
+.table-center-hint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  max-width: min(86%, 420px);
+  padding: 10px 18px;
+  border-radius: 14px;
+  background: rgba(6, 20, 15, 0.78);
+  border: 1px solid rgba(244, 201, 84, 0.38);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  color: #ffe9b0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+
 .table-chips-arena {
   position: relative;
   width: min(300px, 76%);
@@ -1441,6 +1462,7 @@ html, body {
 
   .action-callout-layer { top: 10px; }
   .table-chips-stage { min-height: 0; flex: 1 1 auto; }
+  .table-center-hint { padding: 8px 12px; font-size: 12.5px; max-width: 92%; }
   .table-chips-arena { height: auto; min-height: 20px; flex: 1 1 auto; margin-top: 0; }
   .result-banner { position: static; margin-bottom: 6px; padding: 5px 12px; font-size: 12px; max-width: 100%; }
   .my-seat-area { margin-top: 2px; }
