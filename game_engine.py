@@ -140,6 +140,7 @@ class Player:
     bot_style: str = "balanced"
     connected: bool = True
     ready: bool = False
+    auto_play: bool = False  # AI 托管（手动开启或老板键自动触发）
     # 单局状态
     in_hand: bool = False
     folded: bool = False
@@ -159,6 +160,13 @@ class Player:
     lent_total: int = 0
     hands_played: int = 0
     hands_won: int = 0
+    stat_biggest_win: int = 0
+    stat_leopards: int = 0
+    stat_straight_flushes: int = 0
+    stat_flushes: int = 0
+    stat_pk_wins_total: int = 0
+    stat_blind_hands: int = 0
+    stat_blind_wins: int = 0
     # 本局行为与跨局桌内画像 / AI 拟人心态状态
     seen_raises_this_hand: int = 0
     blind_raises_this_hand: int = 0
@@ -491,6 +499,13 @@ class GameRoom:
             "lent_total": p.lent_total,
             "hands_played": p.hands_played,
             "hands_won": p.hands_won,
+            "stat_biggest_win": p.stat_biggest_win,
+            "stat_leopards": p.stat_leopards,
+            "stat_straight_flushes": p.stat_straight_flushes,
+            "stat_flushes": p.stat_flushes,
+            "stat_pk_wins_total": p.stat_pk_wins_total,
+            "stat_blind_hands": p.stat_blind_hands,
+            "stat_blind_wins": p.stat_blind_wins,
             "net": p.net_profit,
             "is_left": True,
         }
@@ -527,6 +542,88 @@ class GameRoom:
         if p and not p.is_bot:
             p.connected = connected
             self.updated_at = time.time()
+
+    def set_auto_play(self, player_id: str, enabled: bool) -> Tuple[bool, Optional[str]]:
+        p = self.players.get(player_id)
+        if not p or p.is_bot:
+            return False, "只有真人玩家可以切换 AI 托管"
+        target = bool(enabled)
+        if p.auto_play == target:
+            return True, None
+        p.auto_play = target
+        if p.auto_play and self.status == "waiting" and self.hand_number == 0 and p.player_id != self.host_id:
+            if not p.ready and p.chips >= self.config.ante:
+                p.ready = True
+        self._log(f"🤖 {p.name} {'开启了 AI 托管' if p.auto_play else '已退出 AI 托管'}", "info")
+        self.updated_at = time.time()
+        return True, None
+
+    def kick_player(self, host_id: str, target_id: str) -> Tuple[bool, Optional[str]]:
+        if host_id != self.host_id:
+            return False, "只有房主可以移除玩家"
+        if target_id == host_id:
+            return False, "不能移除自己"
+        target = self.players.get(target_id)
+        if not target:
+            return False, "玩家不存在"
+        if target.is_bot:
+            return self.remove_bot(target_id)
+        if self.status == "playing" and target.connected:
+            return False, "对局进行中只能移除离线玩家"
+        self.remove_player(target_id)
+        return True, None
+
+    def transfer_host(self, host_id: str, target_id: str) -> Tuple[bool, Optional[str]]:
+        if host_id != self.host_id:
+            return False, "只有房主可以转让房主"
+        if target_id == host_id:
+            return False, "你已经是房主"
+        target = self.players.get(target_id)
+        if not target or target.is_bot:
+            return False, "只能将房主转让给其他真人玩家"
+        old_host = self.players.get(host_id)
+        old_name = old_host.name if old_host else "原房主"
+        self.host_id = target_id
+        self._log(f"👑 {old_name} 将房主转让给了 {target.name}", "info")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
+        self.updated_at = time.time()
+        return True, None
+
+    def update_rules(self, host_id: str, data: dict) -> Tuple[bool, Optional[str]]:
+        if host_id != self.host_id:
+            return False, "只有房主可以修改房间规则"
+        if self.status == "playing":
+            return False, "请等待本局结束后再修改规则"
+        cfg = self.config
+        if "ante" in data:
+            cfg.ante = max(5, min(500, int(data["ante"])))
+        if "max_bet" in data:
+            cfg.max_bet = max(cfg.ante, min(5000, int(data["max_bet"])))
+        else:
+            cfg.max_bet = max(cfg.ante, cfg.max_bet)
+        if "max_rounds" in data:
+            cfg.max_rounds = max(3, min(50, int(data["max_rounds"])))
+        if "turn_timeout" in data:
+            tt = int(data["turn_timeout"])
+            cfg.turn_timeout = 0 if tt <= 0 else max(10, min(120, tt))
+        if "auto_next_seconds" in data:
+            an = int(data["auto_next_seconds"])
+            cfg.auto_next_seconds = 0 if an <= 0 else max(10, min(120, an))
+        if "ai_speed" in data and str(data["ai_speed"]) in ("slow", "normal", "fast"):
+            cfg.ai_speed = str(data["ai_speed"])
+        if "rule_235_beats_leopard" in data:
+            cfg.rule_235_beats_leopard = bool(data["rule_235_beats_leopard"])
+        self._log(
+            f"⚙️ 房主更新规则：底注 {cfg.ante} / 封顶 {cfg.max_bet} / {cfg.max_rounds} 轮 / "
+            f"倒计时 {f'{cfg.turn_timeout}s' if cfg.turn_timeout else '不限时'} / "
+            f"235吃豹子{'开启' if cfg.rule_235_beats_leopard else '关闭'}",
+            "info",
+        )
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=True)
+        self.updated_at = time.time()
+        return True, None
 
     def toggle_ready(self, player_id: str) -> Tuple[bool, Optional[str]]:
         if self.status == "playing":
@@ -658,6 +755,84 @@ class GameRoom:
         self.updated_at = time.time()
         return True, None
 
+    def settle_iou(
+        self,
+        actor_id: str,
+        from_id: str,
+        to_id: str,
+        amount: Optional[int] = None,
+        mark_only: bool = False,
+    ) -> Tuple[bool, Optional[str]]:
+        if self.status == "playing" and not mark_only:
+            return False, "对局进行中无法用筹码还款，可等待局末或使用线下已结清"
+        ledger = self.build_ledger()
+        iou = next(
+            (x for x in ledger["ious"] if x["from_id"] == from_id and x["to_id"] == to_id),
+            None,
+        )
+        if not iou:
+            return False, "当前没有该笔待结清欠款"
+        debt = int(iou["amount"])
+        pay = debt if amount is None else max(0, min(debt, int(amount)))
+        if pay <= 0:
+            return False, "无效的结清金额"
+
+        borrower = self.players.get(from_id)
+        lender = self.players.get(to_id)
+        actor = self.players.get(actor_id)
+        actor_name = actor.name if actor else "玩家"
+
+        if mark_only:
+            if actor_id not in (to_id, self.host_id):
+                return False, "只有债主或房主可以标记已结清"
+            self.loan_history.append({
+                "id": uuid.uuid4().hex[:8],
+                "kind": "repay",
+                "mark_only": True,
+                "actor_name": actor_name,
+                "from_id": from_id,
+                "from_name": iou["from_name"],
+                "to_id": to_id,
+                "to_name": iou["to_name"],
+                "amount": pay,
+                "ts": int(time.time() * 1000),
+            })
+            self._log(f"✅ {actor_name} 标记：{iou['from_name']} → {iou['to_name']} {pay} 筹码已线下结清", "info")
+            self.updated_at = time.time()
+            return True, None
+
+        if actor_id != from_id:
+            return False, "只有借款本人可以使用桌面筹码还款"
+        if not borrower or not lender:
+            return False, "有一方已离场，请使用线下结清标记"
+        if borrower.chips < pay:
+            return False, f"你的当前筹码不足 {pay}（剩余 {borrower.chips}）"
+
+        borrower.chips -= pay
+        borrower.borrowed_total -= pay
+        lender.chips += pay
+        lender.lent_total -= pay
+        if borrower.chips < self.config.ante:
+            borrower.ready = False
+
+        self.loan_history.append({
+            "id": uuid.uuid4().hex[:8],
+            "kind": "repay",
+            "mark_only": False,
+            "actor_name": actor_name,
+            "from_id": from_id,
+            "from_name": borrower.name,
+            "to_id": to_id,
+            "to_name": lender.name,
+            "amount": pay,
+            "ts": int(time.time() * 1000),
+        })
+        self._log(f"✅ {borrower.name} 使用筹码向 {lender.name} 归还 {pay} 筹码", "info")
+        if self.status == "showdown":
+            self._refresh_auto_next_hand_deadline(reset=False)
+        self.updated_at = time.time()
+        return True, None
+
     def build_ledger(self) -> dict:
         rows = []
         name_by_id: Dict[str, str] = {}
@@ -675,6 +850,13 @@ class GameRoom:
                 "net": p.net_profit,
                 "hands_played": p.hands_played,
                 "hands_won": p.hands_won,
+                "stat_biggest_win": p.stat_biggest_win,
+                "stat_leopards": p.stat_leopards,
+                "stat_straight_flushes": p.stat_straight_flushes,
+                "stat_flushes": p.stat_flushes,
+                "stat_pk_wins_total": p.stat_pk_wins_total,
+                "stat_blind_hands": p.stat_blind_hands,
+                "stat_blind_wins": p.stat_blind_wins,
             })
         for archived in self.left_players_ledger.values():
             name_by_id[archived["player_id"]] = archived["name"]
@@ -684,13 +866,19 @@ class GameRoom:
         # 合并双向借贷净欠款（若 A 借给 B 200，B 借给 A 50 -> B 净欠 A 150）
         pair_debt: Dict[Tuple[str, str], int] = {}
         for ev in self.loan_history:
-            if ev.get("kind") != "loan":
-                continue
-            b_id = ev["borrower_id"]
-            l_id = ev["lender_id"]
-            name_by_id.setdefault(b_id, ev["borrower_name"])
-            name_by_id.setdefault(l_id, ev["lender_name"])
-            pair_debt[(b_id, l_id)] = pair_debt.get((b_id, l_id), 0) + int(ev["amount"])
+            kind = ev.get("kind")
+            if kind == "loan":
+                b_id = ev["borrower_id"]
+                l_id = ev["lender_id"]
+                name_by_id.setdefault(b_id, ev["borrower_name"])
+                name_by_id.setdefault(l_id, ev["lender_name"])
+                pair_debt[(b_id, l_id)] = pair_debt.get((b_id, l_id), 0) + int(ev["amount"])
+            elif kind == "repay":
+                f_id = ev["from_id"]
+                t_id = ev["to_id"]
+                name_by_id.setdefault(f_id, ev["from_name"])
+                name_by_id.setdefault(t_id, ev["to_name"])
+                pair_debt[(f_id, t_id)] = pair_debt.get((f_id, t_id), 0) - int(ev["amount"])
 
         visited_pairs = set()
         ious = []
@@ -719,12 +907,45 @@ class GameRoom:
                 })
         ious.sort(key=lambda x: -x["amount"])
 
+        # 趣味统计称号
+        titles = []
+        if rows:
+            top_mvp = max(rows, key=lambda r: r["net"])
+            if top_mvp["net"] > 0:
+                titles.append({"player_id": top_mvp["player_id"], "badge": "🏆 全场MVP", "name": top_mvp["name"], "detail": f"+{top_mvp['net']}"})
+            top_pot = max(rows, key=lambda r: r.get("stat_biggest_win", 0))
+            if top_pot.get("stat_biggest_win", 0) > 0:
+                titles.append({"player_id": top_pot["player_id"], "badge": "💰 最大赢池", "name": top_pot["name"], "detail": f"+{top_pot['stat_biggest_win']}"})
+            top_leo = max(rows, key=lambda r: r.get("stat_leopards", 0))
+            if top_leo.get("stat_leopards", 0) > 0:
+                titles.append({"player_id": top_leo["player_id"], "badge": "👑 豹子之王", "name": top_leo["name"], "detail": f"{top_leo['stat_leopards']} 次"})
+            else:
+                top_sf = max(rows, key=lambda r: r.get("stat_straight_flushes", 0))
+                if top_sf.get("stat_straight_flushes", 0) > 0:
+                    titles.append({"player_id": top_sf["player_id"], "badge": "🌟 顺金欧皇", "name": top_sf["name"], "detail": f"{top_sf['stat_straight_flushes']} 次"})
+                else:
+                    top_fl = max(rows, key=lambda r: r.get("stat_flushes", 0))
+                    if top_fl.get("stat_flushes", 0) > 0:
+                        titles.append({"player_id": top_fl["player_id"], "badge": "💐 金花达人", "name": top_fl["name"], "detail": f"{top_fl['stat_flushes']} 次"})
+            top_pk = max(rows, key=lambda r: r.get("stat_pk_wins_total", 0))
+            if top_pk.get("stat_pk_wins_total", 0) > 0:
+                titles.append({"player_id": top_pk["player_id"], "badge": "⚔️ 比牌战神", "name": top_pk["name"], "detail": f"{top_pk['stat_pk_wins_total']} 胜"})
+            top_blind = max(rows, key=lambda r: (r.get("stat_blind_wins", 0), r.get("stat_blind_hands", 0)))
+            if top_blind.get("stat_blind_wins", 0) > 0:
+                titles.append({"player_id": top_blind["player_id"], "badge": "🙈 头铁王", "name": top_blind["name"], "detail": f"闷胜 {top_blind['stat_blind_wins']} 局"})
+            elif top_blind.get("stat_blind_hands", 0) >= 2:
+                titles.append({"player_id": top_blind["player_id"], "badge": "🙈 闷牌狂人", "name": top_blind["name"], "detail": f"闷 {top_blind['stat_blind_hands']} 局"})
+            low_net = min(rows, key=lambda r: r["net"])
+            if low_net["net"] < 0 and len(rows) >= 2:
+                titles.append({"player_id": low_net["player_id"], "badge": "💸 慈善大使", "name": low_net["name"], "detail": f"{low_net['net']}"})
+
         return {
             "hand_number": self.hand_number,
             "grant_count": self.grant_count,
             "grant_total_per_player": self.grant_total_per_player,
             "players": rows,
             "ious": ious,
+            "titles": titles,
             "events": self.loan_history[-20:][::-1],
         }
 
@@ -1043,6 +1264,7 @@ class GameRoom:
             "is_tie": is_tie,
             "as_initiator": winner.player_id == p.player_id,
         })
+        winner.stat_pk_wins_total += 1
 
         self.last_pk_event = {
             "id": uuid.uuid4().hex[:8],
@@ -1227,46 +1449,123 @@ class GameRoom:
             }
         self._end_hand_cleanup()
 
+    def _compute_side_pots(self) -> List[dict]:
+        """按各玩家本局累计投入拆分为主池 + 边池（仅在存在全压差额时产生多个池）。"""
+        contributors = [p for p in self.ordered_players() if p.in_hand and p.bet_total > 0]
+        if not contributors:
+            return []
+        active = self.active_players()
+        levels = sorted({p.bet_total for p in contributors})
+        pots: List[dict] = []
+        prev = 0
+        for lvl in levels:
+            slice_amt = lvl - prev
+            prev = lvl
+            layer_payers = [p for p in contributors if p.bet_total >= lvl]
+            amount = slice_amt * len(layer_payers)
+            if amount <= 0:
+                continue
+            eligible = [p for p in active if p.bet_total >= lvl]
+            label = "主池" if not pots else f"边池 {len(pots)}"
+            pots.append({
+                "label": label,
+                "amount": amount,
+                "cap": lvl,
+                "eligible_ids": [p.player_id for p in eligible],
+                "refund_id": layer_payers[0].player_id if len(layer_payers) == 1 else None,
+            })
+        return pots
+
     def _finish_hand_by_showdown(self, reason: str) -> None:
         active = self.active_players()
         if not active:
             self._end_hand_cleanup()
             return
 
-        winners: List[Player] = [active[0]]
-        for contender in active[1:]:
-            cmp_res = compare_hands(contender.cards, winners[0].cards, self.config.rule_235_beats_leopard)
-            if cmp_res > 0:
-                winners = [contender]
-            elif cmp_res == 0:
-                winners.append(contender)
+        pots = self._compute_side_pots()
+        # 兜底：若出现筹码池金额与拆分总和不符（理论上不会），回退为单池结算
+        if not pots or sum(pt["amount"] for pt in pots) != self.pot:
+            pots = [{
+                "label": "主池",
+                "amount": self.pot,
+                "cap": max((p.bet_total for p in active), default=0),
+                "eligible_ids": [p.player_id for p in active],
+                "refund_id": None,
+            }]
 
-        share = self.pot // len(winners)
-        remainder = self.pot % len(winners)
-        winner_entries = []
         gains: Dict[str, int] = {}
-        for idx, w in enumerate(winners):
-            gain = share + (remainder if idx == 0 else 0)
-            w.chips += gain
-            w.hands_won += 1
-            gains[w.player_id] = gain
-            _, _, hand_name = evaluate_hand(w.cards)
-            winner_entries.append({
-                "player_id": w.player_id,
-                "name": w.name,
-                "won": gain,
-                "hand_name": hand_name,
+        side_pot_results: List[dict] = []
+        overall_winner_ids: set[str] = set()
+        first_winner_seat: Optional[int] = None
+
+        for pt in pots:
+            eligible_players = [p for p in active if p.player_id in pt["eligible_ids"]]
+            if not eligible_players and pt.get("refund_id"):
+                rp = self.players.get(pt["refund_id"])
+                if rp:
+                    rp.chips += pt["amount"]
+                    gains[rp.player_id] = gains.get(rp.player_id, 0) + pt["amount"]
+                    side_pot_results.append({
+                        "label": f"{pt['label']}（退回超额）",
+                        "amount": pt["amount"],
+                        "winners": [rp.name],
+                    })
+                    continue
+            if not eligible_players:
+                # 极端情况：所有有资格玩家均已弃牌，归最高投入的在局者
+                max_bet = max(p.bet_total for p in active)
+                eligible_players = [p for p in active if p.bet_total == max_bet]
+
+            pot_winners: List[Player] = [eligible_players[0]]
+            for contender in eligible_players[1:]:
+                cmp_res = compare_hands(contender.cards, pot_winners[0].cards, self.config.rule_235_beats_leopard)
+                if cmp_res > 0:
+                    pot_winners = [contender]
+                elif cmp_res == 0:
+                    pot_winners.append(contender)
+
+            share = pt["amount"] // len(pot_winners)
+            remainder = pt["amount"] % len(pot_winners)
+            for idx, w in enumerate(pot_winners):
+                gain = share + (remainder if idx == 0 else 0)
+                w.chips += gain
+                gains[w.player_id] = gains.get(w.player_id, 0) + gain
+                overall_winner_ids.add(w.player_id)
+                if first_winner_seat is None:
+                    first_winner_seat = w.seat
+            side_pot_results.append({
+                "label": pt["label"],
+                "amount": pt["amount"],
+                "winners": [w.name for w in pot_winners],
             })
 
-        self.last_winner_seat = winners[0].seat
-        names = "、".join(w["name"] for w in winner_entries)
-        self._log(f"🏆 {reason} {names} 凭借【{winner_entries[0]['hand_name']}】赢得底池 {self.pot}！", "win")
+        winner_entries = []
+        for p in self.ordered_players():
+            if p.player_id in overall_winner_ids:
+                p.hands_won += 1
+                _, _, hand_name = evaluate_hand(p.cards)
+                winner_entries.append({
+                    "player_id": p.player_id,
+                    "name": p.name,
+                    "won": gains.get(p.player_id, 0),
+                    "hand_name": hand_name,
+                })
+        winner_entries.sort(key=lambda x: -x["won"])
+
+        self.last_winner_seat = first_winner_seat if first_winner_seat is not None else active[0].seat
+        if len(side_pot_results) > 1:
+            sp_desc = "；".join(f"{sp['label']} {sp['amount']}→{'/'.join(sp['winners'])}" for sp in side_pot_results)
+            self._log(f"🏆 {reason} 分池结算：{sp_desc}", "win")
+        else:
+            names = "、".join(w["name"] for w in winner_entries)
+            self._log(f"🏆 {reason} {names} 凭借【{winner_entries[0]['hand_name']}】赢得底池 {self.pot}！", "win")
         self.last_result = {
             "hand_number": self.hand_number,
             "reason": reason,
             "pot": self.pot,
             "winners": winner_entries,
-            "showdown_hands": self._build_showdown_hands({w.player_id for w in winners}, gains),
+            "side_pots": side_pot_results if len(side_pot_results) > 1 else [],
+            "showdown_hands": self._build_showdown_hands(overall_winner_ids, gains),
             "show_all_cards": True,
         }
         self._end_hand_cleanup()
@@ -1298,6 +1597,19 @@ class GameRoom:
             if p.in_hand and p.cards and p.player_id in showdown_map:
                 p.profile_showdowns += 1
                 lv, _, _ = evaluate_hand(p.cards)
+                if lv == 6:
+                    p.stat_leopards += 1
+                elif lv == 5:
+                    p.stat_straight_flushes += 1
+                elif lv == 4:
+                    p.stat_flushes += 1
+                if not p.has_seen:
+                    p.stat_blind_hands += 1
+                    if p.player_id in winner_ids:
+                        p.stat_blind_wins += 1
+                net_row = int(showdown_map[p.player_id].get("net", 0))
+                if net_row > p.stat_biggest_win:
+                    p.stat_biggest_win = net_row
                 if lv == 1 and (p.seen_raises_this_hand + p.blind_raises_this_hand) > 0:
                     p.profile_bluffs_caught += 1
 
@@ -1332,6 +1644,8 @@ class GameRoom:
         self._refresh_auto_next_hand_deadline(reset=True)
 
     def _maybe_bot_quip(self, bot: Player, category: str, prob: float) -> Optional[str]:
+        if not bot.is_bot:
+            return None
         if bot.bot_chatted_this_hand or self.bot_chat_count_this_hand >= 2:
             return None
         if random.random() >= prob:
@@ -1590,6 +1904,7 @@ class GameRoom:
                 ),
                 "connected": p.connected,
                 "ready": p.ready,
+                "auto_play": p.auto_play,
                 "is_busted": p.chips < self.config.ante,
                 "total_in": p.total_in,
                 "borrowed_total": p.borrowed_total,
@@ -1754,6 +2069,7 @@ class GameRoom:
             "status": self.status,
             "config": self.config.to_dict(),
             "pot": self.pot,
+            "side_pots": self._compute_side_pots() if (self.status == "playing" and any(p.all_in for p in self.active_players())) else [],
             "current_stake": self.current_stake,
             "round_num": self.round_num,
             "hand_number": self.hand_number,

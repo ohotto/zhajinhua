@@ -1098,6 +1098,10 @@
     btnCopyLink: $("btn-copy-link"),
     inGameAiSpeed: $("in-game-ai-speed"),
     btnLedger: $("btn-ledger"),
+    btnEditRules: $("btn-edit-rules"),
+    btnAutoPlay: $("btn-auto-play"),
+    btnAutoPlayLabel: $("btn-auto-play-label"),
+    btnBossKey: $("btn-boss-key"),
     btnToggleLog: $("btn-toggle-log"),
     btnCloseSide: $("btn-close-side"),
     btnSound: $("btn-sound"),
@@ -1110,6 +1114,10 @@
     mobileMoreMenu: $("mobile-more-menu"),
     mBtnCopyLink: $("m-btn-copy-link"),
     mBtnLedger: $("m-btn-ledger"),
+    mBtnEditRules: $("m-btn-edit-rules"),
+    mBtnAutoPlay: $("m-btn-auto-play"),
+    mBtnAutoPlayLabel: $("m-btn-auto-play-label"),
+    mBtnBossKey: $("m-btn-boss-key"),
     mAiSpeed: $("m-ai-speed"),
     mBtnSound: $("m-btn-sound"),
     mBtnSoundLabel: $("m-btn-sound-label"),
@@ -1131,6 +1139,7 @@
     tableBottomHud: $("table-bottom-hud"),
     potDisplay: $("pot-display"),
     potAmount: $("pot-amount"),
+    sidePotsBar: $("side-pots-bar"),
     roundDisplay: $("round-display"),
     stakeBlind: $("stake-blind"),
     stakeSeen: $("stake-seen"),
@@ -1147,6 +1156,7 @@
     myNextBadge: $("my-next-badge"),
     myDealerBadge: $("my-dealer-badge"),
     myHostBadge: $("my-host-badge"),
+    myAutoBadge: $("my-auto-badge"),
     myName: $("my-name"),
     myPkWinBadge: $("my-pk-win-badge"),
     myCardState: $("my-card-state"),
@@ -1203,6 +1213,7 @@
     showdownModal: $("showdown-modal"),
     showdownTitle: $("showdown-title"),
     showdownSubtitle: $("showdown-subtitle"),
+    showdownSidePots: $("showdown-side-pots"),
     showdownList: $("showdown-list"),
     btnShowdownNext: $("btn-showdown-next"),
     btnCloseShowdown: $("btn-close-showdown"),
@@ -1226,6 +1237,23 @@
     ledgerIousList: $("ledger-ious-list"),
     ledgerEventsSection: $("ledger-events-section"),
     ledgerEventsList: $("ledger-events-list"),
+
+    roomRulesModal: $("room-rules-modal"),
+    btnCloseRoomRules: $("btn-close-room-rules"),
+    btnCancelRoomRules: $("btn-cancel-room-rules"),
+    btnSaveRoomRules: $("btn-save-room-rules"),
+    editAnte: $("edit-ante"),
+    editMaxBet: $("edit-max-bet"),
+    editMaxRounds: $("edit-max-rounds"),
+    editTurnTimeout: $("edit-turn-timeout"),
+    editAutoNext: $("edit-auto-next"),
+    editAiSpeed: $("edit-ai-speed"),
+    edit235: $("edit-235"),
+
+    bossOverlay: $("boss-overlay"),
+    bossSheetBody: $("boss-sheet-body"),
+    btnExitBoss: $("btn-exit-boss"),
+    bossHostingHint: $("boss-hosting-hint"),
 
     grantModal: $("grant-modal"),
     btnCloseGrant: $("btn-close-grant"),
@@ -2453,6 +2481,41 @@
       els.infoModalBody.appendChild(pkSection);
     }
 
+    // 房主操作：转让房主 / 移出房间（离线玩家对局中也可踢）
+    const room = state.room;
+    if (room && room.host_id === room.me && player.player_id !== room.me) {
+      const hostBox = document.createElement("div");
+      hostBox.className = "info-host-actions";
+      if (!player.is_bot) {
+        const transferBtn = document.createElement("button");
+        transferBtn.type = "button";
+        transferBtn.className = "btn btn-secondary btn-sm";
+        transferBtn.textContent = "👑 转让房主";
+        transferBtn.addEventListener("click", () => {
+          sendWS({ type: "transfer_host", target_id: player.player_id });
+          closeInfoModal();
+        });
+        hostBox.appendChild(transferBtn);
+      }
+      const canKick = player.is_bot
+        ? room.status !== "playing"
+        : (room.status !== "playing" || !player.connected);
+      if (canKick) {
+        const kickBtn = document.createElement("button");
+        kickBtn.type = "button";
+        kickBtn.className = "btn btn-danger btn-sm";
+        kickBtn.textContent = player.is_bot ? "移除机器人" : (player.connected ? "移出房间" : "踢出离线玩家");
+        kickBtn.addEventListener("click", () => {
+          sendWS({ type: "kick_player", target_id: player.player_id });
+          closeInfoModal();
+        });
+        hostBox.appendChild(kickBtn);
+      }
+      if (hostBox.children.length > 0) {
+        els.infoModalBody.appendChild(hostBox);
+      }
+    }
+
     els.infoModal.classList.remove("hidden");
   }
 
@@ -2512,6 +2575,13 @@
       <span class="ledger-stat-pill">${grantNote}</span>
     `;
 
+    const titlesByPid = new Map();
+    (ledger.titles || []).forEach((t) => {
+      const key = t.player_id || t.name;
+      if (!titlesByPid.has(key)) titlesByPid.set(key, []);
+      titlesByPid.get(key).push(t);
+    });
+
     els.ledgerTableBody.innerHTML = "";
     (ledger.players || []).forEach((r) => {
       const tr = document.createElement("tr");
@@ -2519,11 +2589,15 @@
       const netCls = r.net > 0 ? "ledger-net-pos" : (r.net < 0 ? "ledger-net-neg" : "ledger-net-zero");
       const netStr = r.net > 0 ? `+${r.net}` : `${r.net}`;
       const tag = r.is_left ? " (已离场)" : (r.is_bot ? " [AI]" : "");
+      const myTitles = titlesByPid.get(r.player_id) || titlesByPid.get(r.name) || [];
+      const titlesHtml = myTitles.map((t) => (
+        `<span class="ledger-name-title" title="${escapeHtml(t.detail || "")}">${escapeHtml(t.badge)}</span>`
+      )).join("");
       const loanCell = (r.borrowed_total || r.lent_total)
         ? `借入${r.borrowed_total} / 借出${r.lent_total}`
         : "-";
       tr.innerHTML = `
-        <td><strong>${escapeHtml(r.name)}</strong><span style="color:#96b2a6;font-size:11px;">${tag}</span></td>
+        <td class="ledger-name-cell"><strong>${escapeHtml(r.name)}</strong><span style="color:#96b2a6;font-size:11px;">${tag}</span>${titlesHtml ? `<span class="ledger-name-titles">${titlesHtml}</span>` : ""}</td>
         <td>${r.chips}</td>
         <td>${r.total_in}</td>
         <td>${loanCell}</td>
@@ -2536,13 +2610,46 @@
     const ious = ledger.ious || [];
     els.ledgerIousSection.classList.toggle("hidden", ious.length === 0);
     els.ledgerIousList.innerHTML = "";
+    const meId = room.me;
+    const amHost = room.host_id === meId;
+    const meRow = (room.players || []).find((p) => p.player_id === meId);
     ious.forEach((iou) => {
       const row = document.createElement("div");
       row.className = "iou-row";
-      row.innerHTML = `
-        <span><strong>${escapeHtml(iou.from_name)}</strong> 欠 <strong>${escapeHtml(iou.to_name)}</strong></span>
-        <span class="iou-amount">${iou.amount} 筹码</span>
-      `;
+      const left = document.createElement("span");
+      left.innerHTML = `<strong>${escapeHtml(iou.from_name)}</strong> 欠 <strong>${escapeHtml(iou.to_name)}</strong>`;
+      const right = document.createElement("div");
+      right.className = "iou-actions";
+      const amtSpan = document.createElement("span");
+      amtSpan.className = "iou-amount";
+      amtSpan.textContent = `${iou.amount} 筹码`;
+      right.appendChild(amtSpan);
+
+      // 借款人用筹码还款（非对局中）
+      if (meId === iou.from_id && room.status !== "playing" && meRow && meRow.chips > 0) {
+        const payAmt = Math.min(meRow.chips, iou.amount);
+        const repayBtn = document.createElement("button");
+        repayBtn.type = "button";
+        repayBtn.className = "iou-btn primary";
+        repayBtn.textContent = payAmt >= iou.amount ? "筹码还清" : `先还 ${payAmt}`;
+        repayBtn.addEventListener("click", () => {
+          sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, amount: payAmt, mark_only: false });
+        });
+        right.appendChild(repayBtn);
+      }
+      // 债主或房主可标记线下已结清
+      if (meId === iou.to_id || amHost) {
+        const markBtn = document.createElement("button");
+        markBtn.type = "button";
+        markBtn.className = "iou-btn";
+        markBtn.textContent = "已结清";
+        markBtn.addEventListener("click", () => {
+          sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, mark_only: true });
+        });
+        right.appendChild(markBtn);
+      }
+      row.appendChild(left);
+      row.appendChild(right);
       els.ledgerIousList.appendChild(row);
     });
 
@@ -2554,6 +2661,10 @@
       row.className = "ledger-event-row";
       if (ev.kind === "grant") {
         row.textContent = `💰 房主 ${ev.actor_name} 给全体 ${ev.recipients} 人每人发放 ${ev.amount} 筹码`;
+      } else if (ev.kind === "repay") {
+        row.textContent = ev.mark_only
+          ? `✅ ${ev.actor_name} 标记已结清：${ev.from_name} → ${ev.to_name} ${ev.amount} 筹码`
+          : `✅ ${ev.from_name} 用筹码归还 ${ev.to_name} ${ev.amount} 筹码`;
       } else {
         row.textContent = `💸 ${ev.lender_name} 借给 ${ev.borrower_name} ${ev.amount} 筹码`;
       }
@@ -2649,6 +2760,13 @@
     const wNames = res.winners.map((w) => `${w.name}（${w.hand_name}）`).join("、");
     els.showdownTitle.textContent = `第 ${res.hand_number || room.hand_number} 局 · 全员亮牌结算`;
     els.showdownSubtitle.textContent = `${wNames} 赢得底池 ${res.pot} 筹码 · ${res.reason}`;
+    if (els.showdownSidePots) {
+      const sps = res.side_pots || [];
+      els.showdownSidePots.classList.toggle("hidden", sps.length <= 1);
+      els.showdownSidePots.innerHTML = sps.map((sp) => (
+        `<span class="side-pot-pill">${escapeHtml(sp.label)} ${sp.amount} → ${escapeHtml((sp.winners || []).join("/"))}</span>`
+      )).join("");
+    }
 
     els.showdownList.innerHTML = "";
     const hands = res.showdown_hands || [];
@@ -2972,6 +3090,7 @@
         p.is_dealer ? '<span class="badge badge-dealer">庄</span>' : "",
         p.is_host ? '<span class="badge badge-host">房主</span>' : "",
         p.is_bot ? '<span class="badge badge-bot">AI</span>' : "",
+        (!p.is_bot && p.auto_play) ? '<span class="badge badge-auto">托管</span>' : "",
       ].join("");
 
       const kickHtml = (amHost && p.is_bot && room.status !== "playing")
@@ -3076,8 +3195,14 @@
       syncTurnCountdown(room);
     }
     if (me) {
-      if (!isHeldForPk && me.is_turn && !state.wasMyTurn) sfx.yourTurn();
+      if (!isHeldForPk && me.is_turn && !state.wasMyTurn) {
+        sfx.yourTurn();
+        if (navigator.vibrate && !me.auto_play) {
+          try { navigator.vibrate([120, 60, 120]); } catch {}
+        }
+      }
       if (!isHeldForPk) state.wasMyTurn = me.is_turn;
+      syncBackgroundTurnAlert(Boolean(!isHeldForPk && room.status === "playing" && me.is_turn && !me.auto_play));
 
       if (me.turn_order > 0) {
         els.myOrderBadge.textContent = me.is_first_actor ? "1·先手" : `#${me.turn_order}`;
@@ -3097,6 +3222,10 @@
       els.myNextBadge.classList.toggle("hidden", !me.is_next_turn || me.is_turn);
       els.myDealerBadge.classList.toggle("hidden", !me.is_dealer);
       els.myHostBadge.classList.toggle("hidden", !me.is_host);
+      if (els.myAutoBadge) els.myAutoBadge.classList.toggle("hidden", !me.auto_play);
+      if (els.btnAutoPlay) els.btnAutoPlay.classList.toggle("is-active", Boolean(me.auto_play));
+      if (els.btnAutoPlayLabel) els.btnAutoPlayLabel.textContent = me.auto_play ? "托管中" : "托管";
+      if (els.mBtnAutoPlayLabel) els.mBtnAutoPlayLabel.textContent = me.auto_play ? "取消 AI 托管" : "开启 AI 托管";
       els.myName.textContent = me.name;
 
       if (room.status === "playing" && me.round_action && !me.is_turn) {
@@ -3208,6 +3337,15 @@
     if (els.tableBottomHud) {
       els.tableBottomHud.classList.toggle("hidden", !isHeldForPk && room.status === "showdown");
     }
+    if (els.sidePotsBar) {
+      const activeSps = room.side_pots || [];
+      els.sidePotsBar.classList.toggle("hidden", room.status !== "playing" || activeSps.length <= 1);
+      els.sidePotsBar.innerHTML = activeSps.map((sp) => (
+        `<span class="side-pot-pill">${escapeHtml(sp.label)} ${sp.amount}</span>`
+      )).join("");
+    }
+    if (els.btnEditRules) els.btnEditRules.classList.toggle("hidden", !amHost || room.status === "playing");
+    if (els.mBtnEditRules) els.mBtnEditRules.classList.toggle("hidden", !amHost || room.status === "playing");
 
     // 局末收筹码 + 亮牌结算（比牌冻结期间不展示结果横幅和结算弹窗）
     if (!isHeldForPk && room.status === "showdown" && room.last_result && room.last_result.winners.length) {
@@ -3580,6 +3718,206 @@
   if (els.btnLedger) {
     els.btnLedger.addEventListener("click", openLedgerModal);
   }
+  if (els.btnEditRules) {
+    els.btnEditRules.addEventListener("click", openRoomRulesModal);
+  }
+  if (els.mBtnEditRules) {
+    els.mBtnEditRules.addEventListener("click", () => { closeMobileMore(); openRoomRulesModal(); });
+  }
+  if (els.btnCloseRoomRules) els.btnCloseRoomRules.addEventListener("click", closeRoomRulesModal);
+  if (els.btnCancelRoomRules) els.btnCancelRoomRules.addEventListener("click", closeRoomRulesModal);
+  if (els.roomRulesModal) {
+    els.roomRulesModal.querySelector(".modal-backdrop").addEventListener("click", closeRoomRulesModal);
+  }
+  if (els.btnSaveRoomRules) {
+    els.btnSaveRoomRules.addEventListener("click", () => {
+      sendWS({
+        type: "update_rules",
+        config: {
+          ante: Number(els.editAnte.value),
+          max_bet: Number(els.editMaxBet.value),
+          max_rounds: Number(els.editMaxRounds.value),
+          turn_timeout: Number(els.editTurnTimeout.value),
+          auto_next_seconds: Number(els.editAutoNext.value),
+          ai_speed: els.editAiSpeed.value,
+          rule_235_beats_leopard: els.edit235.checked,
+        },
+      });
+      closeRoomRulesModal();
+    });
+  }
+  if (els.btnAutoPlay) {
+    els.btnAutoPlay.addEventListener("click", () => sendWS({ type: "toggle_auto_play" }));
+  }
+  if (els.mBtnAutoPlay) {
+    els.mBtnAutoPlay.addEventListener("click", () => { closeMobileMore(); sendWS({ type: "toggle_auto_play" }); });
+  }
+  if (els.btnBossKey) {
+    els.btnBossKey.addEventListener("click", enterBossMode);
+  }
+  if (els.mBtnBossKey) {
+    els.mBtnBossKey.addEventListener("click", () => { closeMobileMore(); enterBossMode(); });
+  }
+  if (els.btnExitBoss) {
+    els.btnExitBoss.addEventListener("click", exitBossMode);
+  }
+
+  function openRoomRulesModal() {
+    if (!state.room) return;
+    const cfg = state.room.config || {};
+    els.editAnte.value = cfg.ante || 10;
+    els.editMaxBet.value = cfg.max_bet || 200;
+    els.editMaxRounds.value = cfg.max_rounds || 15;
+    els.editTurnTimeout.value = cfg.turn_timeout ?? 30;
+    els.editAutoNext.value = cfg.auto_next_seconds ?? 30;
+    els.editAiSpeed.value = cfg.ai_speed || "normal";
+    els.edit235.checked = Boolean(cfg.rule_235_beats_leopard);
+    els.roomRulesModal.classList.remove("hidden");
+  }
+  function closeRoomRulesModal() {
+    if (els.roomRulesModal) els.roomRulesModal.classList.add("hidden");
+  }
+
+  // ==================== 后台标签页标题闪烁提醒 ====================
+  const BASE_DOC_TITLE = document.title;
+  let titleBlinkTimer = null;
+  let titleBlinkFlag = false;
+  let isMyTurnAlertPending = false;
+
+  function stopTitleBlink() {
+    if (titleBlinkTimer) {
+      clearInterval(titleBlinkTimer);
+      titleBlinkTimer = null;
+    }
+    titleBlinkFlag = false;
+    if (!bossActive) document.title = BASE_DOC_TITLE;
+  }
+
+  function syncBackgroundTurnAlert(shouldAlert) {
+    isMyTurnAlertPending = shouldAlert;
+    if (shouldAlert && document.hidden && !bossActive) {
+      if (!titleBlinkTimer) {
+        titleBlinkTimer = setInterval(() => {
+          titleBlinkFlag = !titleBlinkFlag;
+          document.title = titleBlinkFlag ? "【轮到你！】摸鱼炸金花" : BASE_DOC_TITLE;
+        }, 700);
+      }
+    } else {
+      stopTitleBlink();
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) stopTitleBlink();
+    else if (isMyTurnAlertPending && !bossActive) syncBackgroundTurnAlert(true);
+  });
+
+  // ==================== 摸鱼老板键（假 Excel + 自动静音 + 自动 AI 托管） ====================
+  let bossActive = false;
+  let bossAutoEnabledHosting = false;
+  let bossPrevBgmPlaying = false;
+  let bossPrevSfxEnabled = true;
+  let lastEscTime = 0;
+
+  function populateBossSheet() {
+    if (!els.bossSheetBody || els.bossSheetBody.children.length > 0) return;
+    const rows = [
+      ["部门 / 区域", "Q3 实际(万)", "Q4 预算(万)", "差异(万)", "费用率", "环比", "状态"],
+      ["华东大区", "1,284.5", "1,350.0", "65.5", "14.2%", "+5.1%", "正常"],
+      ["华南大区", "962.8", "1,020.0", "57.2", "15.8%", "+6.0%", "正常"],
+      ["华北大区", "845.2", "810.0", "-35.2", "17.4%", "-4.2%", "待复盘"],
+      ["西南大区", "538.4", "560.0", "21.6", "13.9%", "+4.0%", "正常"],
+      ["供应链物流", "412.0", "405.0", "-7.0", "9.6%", "-1.7%", "关注"],
+      ["研发与运维", "620.3", "635.0", "14.7", "11.1%", "+2.4%", "正常"],
+      ["市场与渠道", "318.9", "340.0", "21.1", "18.5%", "+6.6%", "正常"],
+      ["客户成功部", "205.6", "210.0", "4.4", "8.4%", "+2.1%", "正常"],
+      ["海外业务组", "189.4", "220.0", "30.6", "16.1%", "+16.2%", "推进中"],
+      ["行政与人力", "142.8", "145.0", "2.2", "5.2%", "+1.5%", "正常"],
+      ["合计", "5,519.9", "5,695.0", "175.1", "13.8%", "+3.2%", "已核对"],
+    ];
+    for (let r = 0; r < 22; r++) {
+      const tr = document.createElement("tr");
+      if (r === 0) tr.className = "is-head";
+      if (r === rows.length - 1) tr.className = "is-total";
+      const data = rows[r] || ["", "", "", "", "", "", ""];
+      const numCell = document.createElement("td");
+      numCell.className = "row-num";
+      numCell.textContent = String(r + 1);
+      tr.appendChild(numCell);
+      data.forEach((val, c) => {
+        const td = document.createElement("td");
+        td.textContent = val;
+        if (r > 0 && r < rows.length && c >= 1 && c <= 5) td.classList.add("num");
+        if (r > 0 && c === 3 && String(val).startsWith("-")) td.classList.add("neg");
+        else if (r > 0 && c === 3 && val) td.classList.add("pos");
+        if (r === 5 && c === 3) td.classList.add("sel");
+        tr.appendChild(td);
+      });
+      els.bossSheetBody.appendChild(tr);
+    }
+  }
+
+  function enterBossMode() {
+    if (bossActive || !els.bossOverlay) return;
+    populateBossSheet();
+    bossActive = true;
+    stopTitleBlink();
+    document.title = "2026_Q4_区域运营与成本核算表.xlsx - Excel";
+    els.bossOverlay.classList.remove("hidden");
+    els.bossOverlay.setAttribute("aria-hidden", "false");
+
+    // 临时静音（不写入 localStorage 偏好）
+    bossPrevBgmPlaying = sfx.bgmEnabled && !sfx.bgmEl.paused && !sfx.userPaused;
+    bossPrevSfxEnabled = sfx.sfxEnabled;
+    if (bossPrevBgmPlaying) {
+      sfx._fadeBgmTo(0, 0.08);
+      setTimeout(() => { if (bossActive) sfx.bgmEl.pause(); }, 90);
+    }
+    if (sfx.sfxGain && sfx.ctx) {
+      const now = sfx.ctx.currentTime;
+      sfx.sfxGain.gain.cancelScheduledValues(now);
+      sfx.sfxGain.gain.setValueAtTime(0, now);
+    }
+
+    // 自动开启 AI 托管
+    bossAutoEnabledHosting = false;
+    if (state.room) {
+      const me = state.room.players.find((p) => p.player_id === state.room.me);
+      if (me && !me.auto_play) {
+        bossAutoEnabledHosting = true;
+        sendWS({ type: "toggle_auto_play", enabled: true });
+      }
+    }
+    if (els.bossHostingHint) {
+      els.bossHostingHint.textContent = bossAutoEnabledHosting
+        ? "已自动开启托管 · 按 Esc 返回"
+        : "按 Esc 返回";
+    }
+  }
+
+  function exitBossMode() {
+    if (!bossActive || !els.bossOverlay) return;
+    bossActive = false;
+    els.bossOverlay.classList.add("hidden");
+    els.bossOverlay.setAttribute("aria-hidden", "true");
+    document.title = BASE_DOC_TITLE;
+
+    // 恢复音频
+    if (sfx.sfxGain && sfx.ctx && bossPrevSfxEnabled) {
+      const now = sfx.ctx.currentTime;
+      sfx.sfxGain.gain.cancelScheduledValues(now);
+      sfx.sfxGain.gain.setValueAtTime(sfx._computeSfxTargetGain(), now);
+    }
+    if (bossPrevBgmPlaying && sfx.bgmEnabled && !sfx.userPaused) {
+      sfx.bgmEl.play().then(() => sfx._fadeBgmTo(sfx._computeBgmTargetGain(), 0.35)).catch(() => {});
+    }
+
+    // 若是老板键自动开启的托管，返回时自动解除
+    if (bossAutoEnabledHosting) {
+      bossAutoEnabledHosting = false;
+      if (state.room) sendWS({ type: "toggle_auto_play", enabled: false });
+    }
+    if (isMyTurnAlertPending && document.hidden) syncBackgroundTurnAlert(true);
+  }
   if (els.mBtnLedger) {
     els.mBtnLedger.addEventListener("click", () => { closeMobileMore(); openLedgerModal(); });
   }
@@ -3792,8 +4130,62 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && els.audioModal && !els.audioModal.classList.contains("hidden")) {
-      closeAudioModal();
+    // 老板键状态下按 Esc 退出伪装
+    if (bossActive) {
+      if (e.key === "Escape") exitBossMode();
+      return;
+    }
+
+    if (e.key === "Escape") {
+      if (els.audioModal && !els.audioModal.classList.contains("hidden")) {
+        closeAudioModal();
+        return;
+      }
+      if (els.roomRulesModal && !els.roomRulesModal.classList.contains("hidden")) {
+        closeRoomRulesModal();
+        return;
+      }
+      if (els.ledgerModal && !els.ledgerModal.classList.contains("hidden")) {
+        closeLedgerModal();
+        return;
+      }
+      if (els.rulesModal && !els.rulesModal.classList.contains("hidden")) {
+        closeRules();
+        return;
+      }
+      if (els.infoModal && !els.infoModal.classList.contains("hidden")) {
+        closeInfoModal();
+        return;
+      }
+      // 无弹窗时连按两次 Esc 触发老板键
+      const now = Date.now();
+      if (now - lastEscTime < 450) {
+        lastEscTime = 0;
+        enterBossMode();
+      } else {
+        lastEscTime = now;
+      }
+      return;
+    }
+
+    // 输入框内不触发牌桌快捷键
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!state.room || state.room.status !== "playing") return;
+
+    const k = e.key.toLowerCase();
+    if (k === "l" && !els.btnLook.disabled) {
+      els.btnLook.click();
+    } else if ((k === "c" || k === " ") && !els.btnCall.disabled) {
+      e.preventDefault();
+      els.btnCall.click();
+    } else if (k === "f" && !els.btnFold.disabled) {
+      els.btnFold.click();
+    } else if (k === "r" && !els.btnRaise.disabled) {
+      els.btnRaise.click();
+    } else if (k === "p" && !els.btnPk.disabled) {
+      els.btnPk.click();
     }
   });
 

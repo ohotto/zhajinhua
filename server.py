@@ -14,6 +14,7 @@ import json
 import mimetypes
 import os
 import random
+import re
 import socket
 import struct
 import time
@@ -293,7 +294,7 @@ class ZhajinhuaServer:
         if room.status != "playing" or not room.current_turn_id:
             return
         turn_player = room.players.get(room.current_turn_id)
-        if not turn_player or not turn_player.is_bot:
+        if not turn_player or (not turn_player.is_bot and not turn_player.auto_play):
             return
         existing = self.bot_tasks.get(room.code)
         if existing and not existing.done():
@@ -315,13 +316,16 @@ class ZhajinhuaServer:
                 if not room or room.status != "playing" or not room.current_turn_id:
                     break
                 bot = room.players.get(room.current_turn_id)
-                if not bot or not bot.is_bot:
+                if not bot or (not bot.is_bot and not bot.auto_play):
                     break
 
                 think_delay, look_delay = self._bot_delays(room.config.ai_speed)
                 action, params = room.choose_bot_action(bot.player_id)
                 delay_mult = float(params.get("delay_mult", 1.0))
                 effective_think = max(0.8, think_delay * delay_mult)
+                # 托管真人动作略微干脆一点
+                if not bot.is_bot and bot.auto_play:
+                    effective_think = min(effective_think, 1.8)
                 # 若刚发生比牌，留足时间让前端播放指向动画与逐张亮牌弹窗，避免连续比牌打断
                 if room.last_pk_event:
                     elapsed_ms = time.time() * 1000 - room.last_pk_event["ts"]
@@ -332,19 +336,28 @@ class ZhajinhuaServer:
                 room = self.manager.get_room(room_code)
                 if not room or room.status != "playing" or room.current_turn_id != bot.player_id:
                     continue
+                cur_bot = room.players.get(bot.player_id)
+                if not cur_bot or (not cur_bot.is_bot and not cur_bot.auto_play):
+                    break
 
                 if action == "look":
                     room.action_look(bot.player_id)
                     await self.broadcast_room(room)
                     action, params = room.choose_bot_action(bot.player_id)
                     post_mult = float(params.get("delay_mult", 1.0))
-                    await asyncio.sleep(max(0.7, look_delay * post_mult))
+                    post_delay = max(0.7, look_delay * post_mult)
+                    if not cur_bot.is_bot and cur_bot.auto_play:
+                        post_delay = min(post_delay, 1.2)
+                    await asyncio.sleep(post_delay)
                     room = self.manager.get_room(room_code)
                     if not room or room.status != "playing" or room.current_turn_id != bot.player_id:
                         continue
+                    cur_bot = room.players.get(bot.player_id)
+                    if not cur_bot or (not cur_bot.is_bot and not cur_bot.auto_play):
+                        break
 
                 quip = params.get("quip")
-                if quip:
+                if quip and cur_bot.is_bot:
                     room.emit_bot_chat(bot.player_id, str(quip))
 
                 if action == "call":
@@ -469,6 +482,79 @@ class ZhajinhuaServer:
             ok, err = room.remove_bot(bot_id)
             if not ok:
                 await conn.send_json({"type": "error", "message": err or "移除失败"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "kick_player":
+            target_id = str(msg.get("target_id", ""))
+            ok, err = room.kick_player(conn.player_id, target_id)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "移除玩家失败"})
+                return
+            # 通知被踢玩家并断开其房间绑定
+            for other in list(self.room_conns.get(room.code, set())):
+                if other.player_id == target_id:
+                    self._unregister_conn(other)
+                    other.room_code = None
+                    try:
+                        await other.send_json({"type": "error", "message": "你已被房主移出房间"})
+                        await other.send_json({"type": "left"})
+                    except Exception:
+                        pass
+            await self.broadcast_room(room)
+            return
+
+        if action == "transfer_host":
+            target_id = str(msg.get("target_id", ""))
+            ok, err = room.transfer_host(conn.player_id, target_id)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "转让房主失败"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "update_rules":
+            cfg = msg.get("config") or {}
+            try:
+                ok, err = room.update_rules(conn.player_id, cfg)
+            except (TypeError, ValueError):
+                await conn.send_json({"type": "error", "message": "无效的规则参数"})
+                return
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "修改规则失败"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "toggle_auto_play":
+            p = room.players.get(conn.player_id)
+            if not p:
+                return
+            raw = msg.get("enabled")
+            enabled = (not p.auto_play) if raw is None else bool(raw)
+            ok, err = room.set_auto_play(conn.player_id, enabled)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "切换托管失败"})
+                return
+            await self.broadcast_room(room)
+            return
+
+        if action == "settle_iou":
+            from_id = str(msg.get("from_id", ""))
+            to_id = str(msg.get("to_id", ""))
+            mark_only = bool(msg.get("mark_only", False))
+            raw_amt = msg.get("amount")
+            amount = None
+            if raw_amt is not None:
+                try:
+                    amount = int(raw_amt)
+                except (TypeError, ValueError):
+                    await conn.send_json({"type": "error", "message": "无效的结清金额"})
+                    return
+            ok, err = room.settle_iou(conn.player_id, from_id, to_id, amount=amount, mark_only=mark_only)
+            if not ok:
+                await conn.send_json({"type": "error", "message": err or "结清失败"})
                 return
             await self.broadcast_room(room)
             return
@@ -704,7 +790,7 @@ class ZhajinhuaServer:
                 await self._handle_bgm(writer, path, headers, head_only=(method == "HEAD"))
                 return
 
-            await self._handle_static(writer, path, head_only=(method == "HEAD"))
+            await self._handle_static(writer, path, headers=headers, head_only=(method == "HEAD"))
         except Exception as exc:
             print(f"[HTTP/WS Error] {exc}")
             try:
@@ -849,11 +935,64 @@ class ZhajinhuaServer:
             except Exception:
                 pass
 
-    async def _handle_static(self, writer: asyncio.StreamWriter, path: str, head_only: bool = False) -> None:
+    def _static_file_hash(self, rel: str) -> str:
+        cache = getattr(self, "_asset_hash_cache", None)
+        if cache is None:
+            cache = {}
+            self._asset_hash_cache = cache
+        target = (STATIC_DIR / rel.lstrip("/")).resolve()
+        try:
+            target.relative_to(STATIC_DIR.resolve())
+            stat = target.stat()
+        except Exception:
+            return "0"
+        sig = (stat.st_mtime_ns, stat.st_size)
+        prev = cache.get(rel)
+        if prev and prev[0] == sig:
+            return prev[1]
+        digest = hashlib.sha1(target.read_bytes()).hexdigest()[:8]
+        cache[rel] = (sig, digest)
+        return digest
+
+    def _render_index_html(self, headers: Optional[Dict[str, str]] = None) -> bytes:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        # 静态资源自动版本号（?v=<sha1_8>），避免发版后用户浏览器卡旧缓存
+        for asset_path in ("/style.css", "/app.js", "/assets/favicon.png", "/assets/apple-touch-icon.png", "/assets/logo.webp"):
+            h = self._static_file_hash(asset_path)
+            html = html.replace(f'"{asset_path}"', f'"{asset_path}?v={h}"')
+
+        # 动态补全 og:image / twitter:image 为绝对 URL（兼容反向代理）
+        og_hash = self._static_file_hash("/assets/og-cover.jpg")
+        host = (headers or {}).get("x-forwarded-host") or (headers or {}).get("host") or ""
+        host = host.split(",", 1)[0].strip()
+        proto = (headers or {}).get("x-forwarded-proto") or ""
+        proto = proto.split(",", 1)[0].strip().lower()
+        if proto not in ("http", "https"):
+            proto = "https" if (host and not host.startswith(("localhost", "127.", "192.168.", "10.", "172."))) else "http"
+        og_url = f"{proto}://{host}/assets/og-cover.jpg?v={og_hash}" if host else f"/assets/og-cover.jpg?v={og_hash}"
+        html = re.sub(
+            r'(<meta\s+(?:property="og:image"|name="twitter:image")\s+content=")/assets/og-cover\.jpg(")',
+            rf"\1{og_url}\2",
+            html,
+        )
+        return html.encode("utf-8")
+
+    async def _handle_static(
+        self,
+        writer: asyncio.StreamWriter,
+        path: str,
+        headers: Optional[Dict[str, str]] = None,
+        head_only: bool = False,
+    ) -> None:
         if path == "/" or path == "":
-            rel = "index.html"
-        else:
-            rel = path.lstrip("/")
+            body = self._render_index_html(headers)
+            await self._send_http(
+                writer, 200, "OK", b"" if head_only else body,
+                "text/html; charset=utf-8", content_length=len(body),
+                cache_control="no-cache",
+            )
+            return
+        rel = path.lstrip("/")
 
         # 安全防路径穿越
         target = (STATIC_DIR / rel).resolve()
@@ -872,7 +1011,11 @@ class ZhajinhuaServer:
         if content_type.startswith("text/") or content_type in ("application/javascript", "application/json"):
             content_type += "; charset=utf-8"
         body = target.read_bytes()
-        await self._send_http(writer, 200, "OK", b"" if head_only else body, content_type, content_length=len(body))
+        cc = "public, max-age=86400" if rel.startswith("assets/") or rel in ("style.css", "app.js") else "no-cache"
+        await self._send_http(
+            writer, 200, "OK", b"" if head_only else body, content_type,
+            content_length=len(body), cache_control=cc,
+        )
 
     async def _send_http(
         self,
@@ -882,13 +1025,14 @@ class ZhajinhuaServer:
         body: bytes,
         content_type: str,
         content_length: Optional[int] = None,
+        cache_control: str = "no-cache",
     ) -> None:
         length = len(body) if content_length is None else content_length
         header = (
             f"HTTP/1.1 {status} {reason}\r\n"
             f"Content-Type: {content_type}\r\n"
             f"Content-Length: {length}\r\n"
-            "Cache-Control: no-cache\r\n"
+            f"Cache-Control: {cache_control}\r\n"
             "Connection: close\r\n\r\n"
         )
         writer.write(header.encode("ascii") + body)

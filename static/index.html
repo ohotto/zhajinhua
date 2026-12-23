@@ -224,6 +224,19 @@
             </svg>
             <span>账单</span>
           </button>
+          <button id="btn-edit-rules" class="icon-btn desktop-only icon-label-btn hidden" type="button" title="修改房间规则">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>设置</span>
+          </button>
+          <button id="btn-auto-play" class="icon-btn desktop-only icon-label-btn auto-play-btn" type="button" title="切换 AI 托管">
+            <span id="btn-auto-play-label">托管</span>
+          </button>
+          <button id="btn-boss-key" class="icon-btn desktop-only icon-label-btn boss-key-btn" type="button" title="老板键（也可连按两次 Esc）">
+            <span>隐藏</span>
+          </button>
           <button id="btn-sound" class="icon-btn desktop-only icon-label-btn audio-trigger-btn" type="button" title="音乐与音效" aria-label="音乐与音效" aria-expanded="false">
             <svg class="ui-svg-icon audio-btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
@@ -270,6 +283,25 @@
                     <path d="M8 17h5"/>
                   </svg>
                   <span>战绩与账单</span>
+                </span>
+              </button>
+              <button id="m-btn-edit-rules" class="more-item hidden" type="button">
+                <span class="more-item-label">
+                  <svg class="ui-svg-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                  </svg>
+                  <span>房间设置</span>
+                </span>
+              </button>
+              <button id="m-btn-auto-play" class="more-item" type="button">
+                <span class="more-item-label">
+                  <span id="m-btn-auto-play-label">开启 AI 托管</span>
+                </span>
+              </button>
+              <button id="m-btn-boss-key" class="more-item" type="button">
+                <span class="more-item-label">
+                  <span>老板键（伪装表格）</span>
                 </span>
               </button>
               <label class="more-item more-select-row">
@@ -343,6 +375,7 @@
                 <span class="pot-label">底池</span>
                 <strong id="pot-amount" class="pot-value">0</strong>
               </div>
+              <div id="side-pots-bar" class="side-pots-bar hidden"></div>
               <div class="stake-meta">
                 <span>第 <strong id="round-display">0/15</strong> 轮</span>
                 <span class="dot">·</span>
@@ -365,6 +398,7 @@
                 <span id="my-order-badge" class="order-badge hidden">#1</span>
                 <span id="my-dealer-badge" class="badge badge-dealer hidden">庄</span>
                 <span id="my-host-badge" class="badge badge-host hidden">房主</span>
+                <span id="my-auto-badge" class="badge badge-auto hidden">托管</span>
                 <strong id="my-name">-</strong>
               </div>
               <div class="my-status-bar">
@@ -498,6 +532,7 @@
           <div class="trophy-icon"><img class="showdown-trophy-img" src="/assets/trophy.png" alt="🏆" draggable="false" /></div>
           <h2 id="showdown-title">本局结算 · 全员亮牌</h2>
           <p id="showdown-subtitle" class="showdown-sub"></p>
+          <div id="showdown-side-pots" class="showdown-side-pots hidden"></div>
         </div>
 
         <div id="showdown-list" class="showdown-list"></div>
@@ -709,6 +744,92 @@
             <strong id="sfx-volume-val" class="audio-val">100%</strong>
           </label>
         </div>
+      </div>
+    </div>
+
+    <!-- ==================== 房主中场修改规则弹窗 ==================== -->
+    <div id="room-rules-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="room-rules-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content confirm-modal-card">
+        <div class="modal-header">
+          <h2 id="room-rules-title">修改房间规则</h2>
+          <button id="btn-close-room-rules" class="icon-btn" type="button">✕</button>
+        </div>
+        <div class="config-grid">
+          <div class="form-group">
+            <label for="edit-ante">底注</label>
+            <input id="edit-ante" type="number" min="5" max="500" step="5" value="10" />
+          </div>
+          <div class="form-group">
+            <label for="edit-max-bet">闷注封顶</label>
+            <input id="edit-max-bet" type="number" min="10" max="5000" step="10" value="200" />
+          </div>
+          <div class="form-group">
+            <label for="edit-max-rounds">最大回合</label>
+            <input id="edit-max-rounds" type="number" min="3" max="50" step="1" value="15" />
+          </div>
+          <div class="form-group">
+            <label for="edit-turn-timeout">行动倒计时(秒)</label>
+            <input id="edit-turn-timeout" type="number" min="0" max="120" step="5" value="30" />
+          </div>
+          <div class="form-group">
+            <label for="edit-auto-next">局间倒计时(秒)</label>
+            <input id="edit-auto-next" type="number" min="0" max="120" step="5" value="30" />
+          </div>
+          <div class="form-group">
+            <label for="edit-ai-speed">AI 思考速度</label>
+            <select id="edit-ai-speed">
+              <option value="slow">慢速</option>
+              <option value="normal" selected>正常</option>
+              <option value="fast">快速</option>
+            </select>
+          </div>
+        </div>
+        <label class="switch-row">
+          <input id="edit-235" type="checkbox" checked />
+          <span>异花 2-3-5 吃豹子</span>
+        </label>
+        <div class="confirm-actions">
+          <button id="btn-cancel-room-rules" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-save-room-rules" class="btn btn-gold" type="button">保存并生效</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 摸鱼老板键伪装界面（Excel 报表） ==================== -->
+    <div id="boss-overlay" class="boss-overlay hidden" aria-hidden="true">
+      <div class="boss-titlebar">
+        <span class="boss-app-icon">X</span>
+        <span class="boss-doc-name">2026_Q4_区域运营与成本核算表.xlsx — Excel</span>
+        <button id="btn-exit-boss" class="boss-exit-btn" type="button" title="返回（也可按 Esc）">×</button>
+      </div>
+      <div class="boss-ribbon">
+        <span class="boss-tab active">开始</span>
+        <span class="boss-tab">插入</span>
+        <span class="boss-tab">页面布局</span>
+        <span class="boss-tab">公式</span>
+        <span class="boss-tab">数据</span>
+        <span class="boss-tab">审阅</span>
+        <span class="boss-tab">视图</span>
+      </div>
+      <div class="boss-formula-bar">
+        <span class="boss-cell-ref">D6</span>
+        <span class="boss-fx">fx</span>
+        <span class="boss-formula">=SUM(B6:C6)-E6</span>
+      </div>
+      <div class="boss-sheet-wrap">
+        <table class="boss-table">
+          <thead>
+            <tr>
+              <th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th><th>G</th>
+            </tr>
+          </thead>
+          <tbody id="boss-sheet-body"></tbody>
+        </table>
+      </div>
+      <div class="boss-statusbar">
+        <span>就绪 · 已自动保存</span>
+        <span id="boss-hosting-hint">按 Esc 返回</span>
       </div>
     </div>
 
