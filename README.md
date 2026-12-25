@@ -25,9 +25,14 @@
 | :---: | :---: |
 | <img src="./docs/lobby.png" alt="大厅视图" width="100%" /> | <img src="./docs/table-desktop.png" alt="PC 端牌桌" width="100%" /> |
 
-| 移动端竖屏牌桌 | 老板键（双击 `Esc` 伪装 Excel） |
+| 生死比牌对决 | 局末全员亮牌结算 |
 | :---: | :---: |
-| <img src="./docs/table-mobile.png" alt="移动端牌桌" width="260" /> | <img src="./docs/boss-key.png" alt="老板键 Excel 伪装界面" width="100%" /> |
+| <img src="./docs/pk-modal.png" alt="生死比牌对决界面" width="100%" /> | <img src="./docs/showdown.png" alt="局末全员亮牌结算界面" width="100%" /> |
+
+<p align="center">
+  <img src="./docs/table-mobile.png" alt="移动端牌桌" width="280" /><br />
+  <sub>移动端竖屏牌桌</sub>
+</p>
 
 <p align="center">
   <img src="./static/assets/banners/baozi.png" alt="豹子" height="44" />
