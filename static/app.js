@@ -2611,7 +2611,6 @@
     els.ledgerIousSection.classList.toggle("hidden", ious.length === 0);
     els.ledgerIousList.innerHTML = "";
     const meId = room.me;
-    const amHost = room.host_id === meId;
     const meRow = (room.players || []).find((p) => p.player_id === meId);
     ious.forEach((iou) => {
       const row = document.createElement("div");
@@ -2636,17 +2635,6 @@
           sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, amount: payAmt, mark_only: false });
         });
         right.appendChild(repayBtn);
-      }
-      // 债主或房主可标记线下已结清
-      if (meId === iou.to_id || amHost) {
-        const markBtn = document.createElement("button");
-        markBtn.type = "button";
-        markBtn.className = "iou-btn";
-        markBtn.textContent = "已结清";
-        markBtn.addEventListener("click", () => {
-          sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, mark_only: true });
-        });
-        right.appendChild(markBtn);
       }
       row.appendChild(left);
       row.appendChild(right);
