@@ -4336,6 +4336,7 @@
     gpMarkHint(els.btnRules, "rt");
     gpMarkHint(els.btnAutoPlay, "view");
     gpMarkHint(els.btnSound, "menu");
+    gpMarkHint(els.btnLeave, "lb");
 
     if (state.room && state.room.status === "playing") {
       gpMarkHint(els.btnLook, "x");
@@ -4444,6 +4445,7 @@
       return;
     }
 
+    if (idx === 4) { gpSafeClick(els.btnLeave); return; }
     if (idx === 6) { gpSafeClick(els.btnLedger); return; }
     if (idx === 7) { gpSafeClick(els.btnRules); return; }
     if (idx === 8) { gpSafeClick(els.btnAutoPlay); return; }
