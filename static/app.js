@@ -1062,6 +1062,7 @@
     lastNotifiedLoanId: null,
     selectedLenderId: null,
     activeIncomingLoanId: null,
+    repayDraft: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -2607,6 +2608,8 @@
       els.ledgerTableBody.appendChild(tr);
     });
 
+    const prevInput = els.ledgerIousList.querySelector(".iou-repay-input");
+    const hadRepayFocus = Boolean(prevInput && prevInput === document.activeElement);
     const ious = ledger.ious || [];
     els.ledgerIousSection.classList.toggle("hidden", ious.length === 0);
     els.ledgerIousList.innerHTML = "";
@@ -2624,20 +2627,130 @@
       amtSpan.textContent = `${iou.amount} 筹码`;
       right.appendChild(amtSpan);
 
-      // 借款人用筹码还款（非对局中）
+      // 借款人用筹码还款（非对局中）：支持自定义具体还款金额
       if (meId === iou.from_id && room.status !== "playing" && meRow && meRow.chips > 0) {
-        const payAmt = Math.min(meRow.chips, iou.amount);
+        const key = `${iou.from_id}:${iou.to_id}`;
+        const maxPay = Math.min(meRow.chips, iou.amount);
+        const isEditing = Boolean(state.repayDraft && state.repayDraft.key === key);
         const repayBtn = document.createElement("button");
         repayBtn.type = "button";
         repayBtn.className = "iou-btn primary";
-        repayBtn.textContent = payAmt >= iou.amount ? "筹码还清" : `先还 ${payAmt}`;
+        repayBtn.textContent = isEditing ? "收起" : "💰 还钱";
         repayBtn.addEventListener("click", () => {
-          sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, amount: payAmt, mark_only: false });
+          if (state.repayDraft && state.repayDraft.key === key) {
+            state.repayDraft = null;
+          } else {
+            state.repayDraft = { key, value: String(maxPay), focus: true };
+          }
+          renderLedger(state.room || room);
         });
         right.appendChild(repayBtn);
       }
       row.appendChild(left);
       row.appendChild(right);
+
+      if (meId === iou.from_id && room.status !== "playing" && meRow && meRow.chips > 0) {
+        const key = `${iou.from_id}:${iou.to_id}`;
+        if (state.repayDraft && state.repayDraft.key === key) {
+          const maxPay = Math.min(meRow.chips, iou.amount);
+          const curRaw = Number(state.repayDraft.value);
+          const initVal = Number.isFinite(curRaw) && curRaw >= 1 ? Math.min(maxPay, Math.round(curRaw)) : maxPay;
+          state.repayDraft.value = String(initVal);
+
+          const panel = document.createElement("div");
+          panel.className = "iou-repay-panel";
+          const meta = document.createElement("div");
+          meta.className = "iou-repay-meta";
+          meta.textContent = `输入还款金额（1 ~ ${maxPay}，欠款 ${iou.amount}，持有 ${meRow.chips}）`;
+
+          const presets = document.createElement("div");
+          presets.className = "iou-repay-presets";
+          const seen = new Set();
+          const presetItems = [
+            { label: "¼", val: Math.max(1, Math.round(maxPay * 0.25)) },
+            { label: "½", val: Math.max(1, Math.round(maxPay * 0.5)) },
+            { label: maxPay >= iou.amount ? "还清" : "全部筹码", val: maxPay },
+          ];
+
+          const controls = document.createElement("div");
+          controls.className = "iou-repay-controls";
+          const input = document.createElement("input");
+          input.type = "number";
+          input.className = "iou-repay-input";
+          input.min = "1";
+          input.max = String(maxPay);
+          input.step = "1";
+          input.value = String(initVal);
+
+          const confirmBtn = document.createElement("button");
+          confirmBtn.type = "button";
+          confirmBtn.className = "iou-btn primary";
+          const syncConfirm = () => {
+            const v = Math.round(Number(input.value) || 0);
+            confirmBtn.textContent = v >= 1 && v <= maxPay
+              ? (v >= iou.amount ? `确认还清 ${v}` : `确认还款 ${v}`)
+              : "确认还款";
+          };
+          syncConfirm();
+
+          presetItems.forEach((it) => {
+            if (it.val < 1 || it.val > maxPay || seen.has(it.val)) return;
+            seen.add(it.val);
+            const pb = document.createElement("button");
+            pb.type = "button";
+            pb.className = "iou-repay-preset";
+            pb.textContent = `${it.label} ${it.val}`;
+            pb.addEventListener("click", () => {
+              input.value = String(it.val);
+              state.repayDraft.value = String(it.val);
+              syncConfirm();
+            });
+            presets.appendChild(pb);
+          });
+
+          input.addEventListener("input", () => {
+            state.repayDraft.value = input.value;
+            syncConfirm();
+          });
+
+          const submit = () => {
+            const v = Math.round(Number(input.value));
+            if (!Number.isFinite(v) || v < 1 || v > maxPay) {
+              showToast(`请输入 1 ~ ${maxPay} 之间的还款金额`, true);
+              input.focus();
+              return;
+            }
+            state.repayDraft = null;
+            sendWS({ type: "settle_iou", from_id: iou.from_id, to_id: iou.to_id, amount: v, mark_only: false });
+          };
+          input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+          confirmBtn.addEventListener("click", submit);
+
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "iou-btn";
+          cancelBtn.textContent = "取消";
+          cancelBtn.addEventListener("click", () => {
+            state.repayDraft = null;
+            renderLedger(state.room || room);
+          });
+
+          controls.appendChild(input);
+          controls.appendChild(confirmBtn);
+          controls.appendChild(cancelBtn);
+          panel.appendChild(meta);
+          if (presets.children.length) panel.appendChild(presets);
+          panel.appendChild(controls);
+          row.appendChild(panel);
+
+          if (state.repayDraft.focus) {
+            state.repayDraft.focus = false;
+            setTimeout(() => { input.focus(); input.select(); }, 0);
+          } else if (hadRepayFocus) {
+            input.focus();
+          }
+        }
+      }
       els.ledgerIousList.appendChild(row);
     });
 
@@ -2667,6 +2780,7 @@
   }
 
   function closeLedgerModal() {
+    state.repayDraft = null;
     els.ledgerModal.classList.add("hidden");
   }
 
