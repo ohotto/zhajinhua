@@ -2669,3 +2669,74 @@ html, body {
   color: #4b5563;
   flex-shrink: 0;
 }
+
+/* ==================== 手柄模式与按键提示 ==================== */
+body.gamepad-mode [data-gp-hint]::before {
+  content: attr(data-gp-hint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45em;
+  height: 1.45em;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #101815;
+  background: #e5ecef;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.48), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
+  vertical-align: middle;
+  pointer-events: none;
+}
+body.gamepad-mode .icon-btn:not(.icon-label-btn):not(.lobby-audio-btn)[data-gp-hint]::before,
+body.gamepad-mode .btn-link[data-gp-hint]::before,
+body.gamepad-mode .tab-btn[data-gp-hint]::before {
+  margin-right: 5px;
+}
+body.gamepad-mode [data-gp-hint][data-gp-pos="corner"] {
+  position: relative;
+}
+body.gamepad-mode [data-gp-hint][data-gp-pos="corner"]::before {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  margin: 0;
+  min-width: 17px;
+  height: 17px;
+  font-size: 10px;
+  z-index: 4;
+}
+body.gamepad-mode [data-gp-tone="a"]::before { background: #38d97c; color: #062111; border-color: #b7ffcf; }
+body.gamepad-mode [data-gp-tone="b"]::before { background: #ff6270; color: #2b060a; border-color: #ffd0d5; }
+body.gamepad-mode [data-gp-tone="x"]::before { background: #4da6ff; color: #041d38; border-color: #cce5ff; }
+body.gamepad-mode [data-gp-tone="y"]::before { background: #f4c954; color: #241800; border-color: #fff2bd; }
+body.gamepad-mode [data-gp-tone="ps-a"]::before { background: #5aa9ff; color: #041b36; border-color: #cfe6ff; }
+body.gamepad-mode [data-gp-tone="ps-b"]::before { background: #ff5e6c; color: #2b060a; border-color: #ffd0d5; }
+body.gamepad-mode [data-gp-tone="ps-x"]::before { background: #f472b6; color: #2b0518; border-color: #ffd4eb; }
+body.gamepad-mode [data-gp-tone="ps-y"]::before { background: #34d399; color: #052619; border-color: #c2fae6; }
+body.gamepad-mode [data-gp-tone="sys"]::before {
+  border-radius: 5px;
+  font-size: 10px;
+  padding: 0 4px;
+  background: rgba(14, 30, 24, 0.94);
+  color: #f4e4b4;
+  border-color: rgba(244, 201, 84, 0.62);
+}
+body.gamepad-mode .gp-focused {
+  outline: 2.5px solid var(--gold);
+  outline-offset: 2px;
+  box-shadow: 0 0 16px rgba(244, 201, 84, 0.65);
+}
+@media (max-width: 860px) {
+  body.gamepad-mode #dock-playing .btn[data-gp-hint]::before {
+    height: 15px;
+    min-width: 15px;
+    font-size: 9.5px;
+    padding: 0 3px;
+  }
+}

@@ -4186,6 +4186,394 @@
     btn.addEventListener("click", () => sfx.uiClick());
   });
 
+  // ==================== 手柄支持（动态监测 / 按键提示 / 鼠标点击退出） ====================
+  const gp = {
+    active: false,
+    family: "xbox",
+    rafId: null,
+    prevButtons: new Map(),
+    dirRepeatAt: 0,
+    lastHintAt: 0,
+    popFocusIdx: 0,
+    lastPopVisible: false,
+    hintEls: [],
+  };
+
+  const GP_GLYPHS = {
+    xbox: {
+      a: ["A", "a"], b: ["B", "b"], x: ["X", "x"], y: ["Y", "y"],
+      lb: ["LB", "sys"], rb: ["RB", "sys"], lt: ["LT", "sys"], rt: ["RT", "sys"],
+      view: ["View", "sys"], menu: ["Menu", "sys"],
+    },
+    ps: {
+      a: ["×", "ps-a"], b: ["○", "ps-b"], x: ["□", "ps-x"], y: ["△", "ps-y"],
+      lb: ["L1", "sys"], rb: ["R1", "sys"], lt: ["L2", "sys"], rt: ["R2", "sys"],
+      view: ["Share", "sys"], menu: ["Opt", "sys"],
+    },
+  };
+
+  function gpDetectFamily(id) {
+    const s = id || "";
+    if (/xbox|xinput|\b045e\b/i.test(s)) return "xbox";
+    return /dualshock|dualsense|playstation|sony|\b054c\b/i.test(s) ? "ps" : "xbox";
+  }
+
+  function gpIsVisible(el) {
+    return Boolean(el && !el.classList.contains("hidden") && el.getClientRects().length > 0);
+  }
+
+  function gpSafeClick(el) {
+    if (!gpIsVisible(el) || el.disabled) return false;
+    el.click();
+    return true;
+  }
+
+  function gpClearHints() {
+    gp.hintEls.forEach((el) => {
+      el.removeAttribute("data-gp-hint");
+      el.removeAttribute("data-gp-tone");
+      el.removeAttribute("data-gp-pos");
+      el.classList.remove("gp-focused");
+    });
+    gp.hintEls = [];
+  }
+
+  function gpMarkHint(el, key, { corner = false, focus = false } = {}) {
+    if (!el || !gpIsVisible(el)) return;
+    const [label, tone] = (GP_GLYPHS[gp.family] || GP_GLYPHS.xbox)[key] || [key.toUpperCase(), "sys"];
+    el.setAttribute("data-gp-hint", label);
+    el.setAttribute("data-gp-tone", tone);
+    if (corner) el.setAttribute("data-gp-pos", "corner");
+    else el.removeAttribute("data-gp-pos");
+    if (focus) el.classList.add("gp-focused");
+    else el.classList.remove("gp-focused");
+    gp.hintEls.push(el);
+  }
+
+  function gpTopModal() {
+    const list = [
+      [els.leaveModal, closeLeaveModal],
+      [els.loanIncomingModal, closeLoanIncomingModal],
+      [els.pkModal, finishPkRevealAndFlush],
+      [els.showdownModal, closeShowdownModal],
+      [els.audioModal, closeAudioModal],
+      [els.roomRulesModal, closeRoomRulesModal],
+      [els.grantModal, closeGrantModal],
+      [els.loanModal, closeLoanModal],
+      [els.ledgerModal, closeLedgerModal],
+      [els.rulesModal, closeRules],
+      [els.infoModal, closeInfoModal],
+    ];
+    for (const [el, closer] of list) {
+      if (el && !el.classList.contains("hidden")) return { el, closer };
+    }
+    return null;
+  }
+
+  function gpPopoverButtons() {
+    return Array.from(els.popoverBody.querySelectorAll("button")).filter((b) => gpIsVisible(b) && !b.disabled);
+  }
+
+  function refreshGamepadHints() {
+    gpClearHints();
+    if (!gp.active) return;
+
+    if (bossActive) {
+      gpMarkHint(els.btnExitBoss, "b");
+      return;
+    }
+
+    const modal = gpTopModal();
+    if (modal) {
+      const m = modal.el;
+      if (m === els.leaveModal) {
+        gpMarkHint(els.btnConfirmLeave, "a");
+        gpMarkHint(els.btnCancelLeave, "b");
+      } else if (m === els.loanIncomingModal) {
+        gpMarkHint(els.btnAcceptLoan, "a");
+        gpMarkHint(els.btnRejectLoan, "b");
+      } else if (m === els.pkModal) {
+        gpMarkHint(els.btnClosePk, "a");
+      } else if (m === els.showdownModal) {
+        if (gpIsVisible(els.btnShowdownNext)) gpMarkHint(els.btnShowdownNext, "a");
+        gpMarkHint(els.btnCloseShowdown, "b");
+      } else {
+        const closeBtn = m.querySelector("#btn-close-audio, #btn-close-room-rules, #btn-close-grant, #btn-close-loan, #btn-close-ledger, #btn-close-rules, #btn-close-info");
+        gpMarkHint(closeBtn, "b");
+      }
+      return;
+    }
+
+    if (els.tableView.classList.contains("hidden")) {
+      const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "create";
+      gpMarkHint(els.btnRandomName, "x", { corner: true });
+      const tabs = document.querySelectorAll(".tab-btn");
+      if (tabs[0]) gpMarkHint(tabs[0], "lb");
+      if (tabs[1]) gpMarkHint(tabs[1], "rb");
+      if (activeTab === "join") {
+        gpMarkHint(els.btnJoinRoom, "a");
+      } else {
+        const advLeft = els.btnToggleAdvanced?.querySelector(".adv-toggle-left");
+        gpMarkHint(advLeft, "y");
+        gpMarkHint(els.btnCreateRoom, "a");
+      }
+      gpMarkHint(els.btnLobbyAudio, "lt");
+      gpMarkHint(els.btnLobbyRules, "rt");
+      return;
+    }
+
+    if (gpIsVisible(els.popoverPanel)) {
+      const btns = gpPopoverButtons();
+      if (btns.length) {
+        gp.popFocusIdx = Math.max(0, Math.min(btns.length - 1, gp.popFocusIdx));
+        gpMarkHint(btns[gp.popFocusIdx], "a", { focus: true });
+      }
+      gpMarkHint(els.popoverClose, "b");
+      return;
+    }
+
+    gpMarkHint(els.btnLedger, "lt");
+    gpMarkHint(els.btnRules, "rt");
+    gpMarkHint(els.btnAutoPlay, "view");
+    gpMarkHint(els.btnSound, "menu");
+
+    if (state.room && state.room.status === "playing") {
+      gpMarkHint(els.btnLook, "x");
+      gpMarkHint(els.btnFold, "b");
+      gpMarkHint(els.btnCall, "a");
+      gpMarkHint(els.btnRaise, "y");
+      gpMarkHint(els.btnPk, "rb");
+    } else {
+      if (gpIsVisible(els.btnStartHand)) gpMarkHint(els.btnStartHand, "a");
+      else if (gpIsVisible(els.btnReady)) gpMarkHint(els.btnReady, "a");
+      if (gpIsVisible(els.btnPauseAuto)) gpMarkHint(els.btnPauseAuto, "b");
+      else if (gpIsVisible(els.btnRequestPause)) gpMarkHint(els.btnRequestPause, "b");
+      gpMarkHint(els.btnShowLastReveal, "x");
+      gpMarkHint(els.btnAddBot, "y");
+    }
+  }
+
+  function enterGamepadMode(family) {
+    const wasActive = gp.active;
+    gp.family = family || gp.family;
+    gp.active = true;
+    document.body.classList.add("gamepad-mode");
+    refreshGamepadHints();
+    if (!wasActive) {
+      showToast("已进入手柄模式（点击鼠标任意位置退出）");
+    }
+  }
+
+  function exitGamepadMode() {
+    if (!gp.active) return;
+    gp.active = false;
+    gp.popFocusIdx = 0;
+    document.body.classList.remove("gamepad-mode");
+    gpClearHints();
+  }
+
+  function gpScrollModal(modalEl, deltaY) {
+    const target = modalEl.querySelector(".ledger-body, .rules-body, .info-modal-body, .showdown-list, .modal-content, .showdown-card");
+    if (target) target.scrollBy({ top: deltaY, behavior: "smooth" });
+  }
+
+  function gpHandleDirection(dx, dy) {
+    if (bossActive) return;
+    const modal = gpTopModal();
+    if (modal) {
+      if (dy !== 0) gpScrollModal(modal.el, dy * 160);
+      return;
+    }
+    if (els.tableView.classList.contains("hidden")) {
+      if (dx !== 0) switchTab(dx < 0 ? "create" : "join");
+      return;
+    }
+    if (gpIsVisible(els.popoverPanel)) {
+      const btns = gpPopoverButtons();
+      if (!btns.length) return;
+      const step = dx !== 0 ? dx : dy;
+      gp.popFocusIdx = (gp.popFocusIdx + step + btns.length) % btns.length;
+      refreshGamepadHints();
+    }
+  }
+
+  function gpHandleButton(idx) {
+    if (bossActive) {
+      if (idx === 1 || idx === 8) exitBossMode();
+      return;
+    }
+
+    const modal = gpTopModal();
+    if (modal) {
+      const m = modal.el;
+      if (m === els.leaveModal) {
+        if (idx === 0) gpSafeClick(els.btnConfirmLeave);
+        else if (idx === 1) gpSafeClick(els.btnCancelLeave);
+      } else if (m === els.loanIncomingModal) {
+        if (idx === 0) gpSafeClick(els.btnAcceptLoan);
+        else if (idx === 1) gpSafeClick(els.btnRejectLoan);
+      } else if (m === els.pkModal) {
+        if (idx === 0 || idx === 1) gpSafeClick(els.btnClosePk);
+      } else if (m === els.showdownModal) {
+        if (idx === 0) gpSafeClick(els.btnShowdownNext);
+        else if (idx === 1) gpSafeClick(els.btnCloseShowdown);
+      } else if (idx === 1) {
+        modal.closer();
+      }
+      return;
+    }
+
+    if (els.tableView.classList.contains("hidden")) {
+      const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "create";
+      if (idx === 0) gpSafeClick(activeTab === "join" ? els.btnJoinRoom : els.btnCreateRoom);
+      else if (idx === 2) gpSafeClick(els.btnRandomName);
+      else if (idx === 3 && activeTab === "create") gpSafeClick(els.btnToggleAdvanced);
+      else if (idx === 4) switchTab("create");
+      else if (idx === 5) switchTab("join");
+      else if (idx === 6) gpSafeClick(els.btnLobbyAudio);
+      else if (idx === 7) gpSafeClick(els.btnLobbyRules);
+      return;
+    }
+
+    if (gpIsVisible(els.popoverPanel)) {
+      if (idx === 1) { closePopover(); return; }
+      if (idx === 0) {
+        const btns = gpPopoverButtons();
+        if (btns[gp.popFocusIdx]) btns[gp.popFocusIdx].click();
+      }
+      return;
+    }
+
+    if (idx === 6) { gpSafeClick(els.btnLedger); return; }
+    if (idx === 7) { gpSafeClick(els.btnRules); return; }
+    if (idx === 8) { gpSafeClick(els.btnAutoPlay); return; }
+    if (idx === 9) { gpSafeClick(els.btnSound); return; }
+
+    if (state.room && state.room.status === "playing") {
+      if (idx === 0) gpSafeClick(els.btnCall);
+      else if (idx === 1) gpSafeClick(els.btnFold);
+      else if (idx === 2) gpSafeClick(els.btnLook);
+      else if (idx === 3) gpSafeClick(els.btnRaise);
+      else if (idx === 5) gpSafeClick(els.btnPk);
+    } else {
+      if (idx === 0) {
+        if (!gpSafeClick(els.btnStartHand)) gpSafeClick(els.btnReady);
+      } else if (idx === 1) {
+        if (!gpSafeClick(els.btnPauseAuto)) gpSafeClick(els.btnRequestPause);
+      } else if (idx === 2) {
+        gpSafeClick(els.btnShowLastReveal);
+      } else if (idx === 3) {
+        gpSafeClick(els.btnAddBot);
+      }
+    }
+  }
+
+  function pollGamepads(now) {
+    if (!navigator.getGamepads) { gp.rafId = null; return; }
+    const pads = Array.from(navigator.getGamepads()).filter(Boolean);
+    if (!pads.length) {
+      gp.rafId = null;
+      return;
+    }
+
+    const popVis = gpIsVisible(els.popoverPanel);
+    if (popVis && !gp.lastPopVisible) gp.popFocusIdx = 0;
+    gp.lastPopVisible = popVis;
+
+    let anyJustPressed = false;
+    let firstFamily = gp.family;
+    let wakeConsumed = false;
+
+    for (const pad of pads) {
+      const fam = gpDetectFamily(pad.id);
+      const prev = gp.prevButtons.get(pad.index) || [];
+      const cur = [];
+      let padHasInput = false;
+
+      for (let i = 0; i < pad.buttons.length; i++) {
+        const down = Boolean(pad.buttons[i] && (pad.buttons[i].pressed || pad.buttons[i].value > 0.5));
+        cur[i] = down;
+        if (down && !prev[i]) {
+          padHasInput = true;
+          anyJustPressed = true;
+          firstFamily = fam;
+          if (!gp.active) {
+            wakeConsumed = true;
+          } else if (!wakeConsumed) {
+            if (i === 12) gpHandleDirection(0, -1);
+            else if (i === 13) gpHandleDirection(0, 1);
+            else if (i === 14) gpHandleDirection(-1, 0);
+            else if (i === 15) gpHandleDirection(1, 0);
+            else gpHandleButton(i);
+            gp.dirRepeatAt = (i >= 12 && i <= 15) ? now + 260 : gp.dirRepeatAt;
+          }
+        }
+      }
+      gp.prevButtons.set(pad.index, cur);
+
+      const ax = pad.axes?.[0] || 0;
+      const ay = pad.axes?.[1] || 0;
+      const stickDirX = ax < -0.55 ? -1 : (ax > 0.55 ? 1 : 0);
+      const stickDirY = ay < -0.55 ? -1 : (ay > 0.55 ? 1 : 0);
+      const dpadDirX = cur[14] ? -1 : (cur[15] ? 1 : 0);
+      const dpadDirY = cur[12] ? -1 : (cur[13] ? 1 : 0);
+      const dirX = dpadDirX || stickDirX;
+      const dirY = dpadDirY || stickDirY;
+
+      if (stickDirX || stickDirY) {
+        padHasInput = true;
+        firstFamily = fam;
+      }
+      if (padHasInput && !gp.active) {
+        enterGamepadMode(fam);
+        gp.dirRepeatAt = now + 300;
+        wakeConsumed = true;
+      } else if (gp.active && (dirX || dirY) && now >= gp.dirRepeatAt) {
+        if (!anyJustPressed || stickDirX || stickDirY) {
+          gpHandleDirection(dirX, dirY);
+          gp.dirRepeatAt = now + 220;
+        }
+      } else if (!dirX && !dirY && gp.dirRepeatAt > 0 && now >= gp.dirRepeatAt - 260) {
+        gp.dirRepeatAt = 0;
+      }
+      if (gp.active && padHasInput && fam !== gp.family) {
+        gp.family = fam;
+        refreshGamepadHints();
+      }
+    }
+
+    if (gp.active && (anyJustPressed || now - gp.lastHintAt > 150)) {
+      gp.lastHintAt = now;
+      refreshGamepadHints();
+    }
+
+    gp.rafId = requestAnimationFrame(pollGamepads);
+  }
+
+  function startGamepadLoop() {
+    if (gp.rafId !== null || !navigator.getGamepads) return;
+    gp.rafId = requestAnimationFrame(pollGamepads);
+  }
+
+  document.addEventListener("mousedown", () => exitGamepadMode(), true);
+  window.addEventListener("gamepadconnected", () => startGamepadLoop());
+  window.addEventListener("gamepaddisconnected", () => {
+    if (!navigator.getGamepads) return;
+    const pads = Array.from(navigator.getGamepads()).filter(Boolean);
+    if (!pads.length && gp.rafId !== null) {
+      cancelAnimationFrame(gp.rafId);
+      gp.rafId = null;
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)) {
+      startGamepadLoop();
+    }
+  });
+  if (navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)) {
+    startGamepadLoop();
+  }
+
   initCustomSelects();
   syncAudioUI();
   connectWS();
